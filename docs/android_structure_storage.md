@@ -91,6 +91,19 @@ other helper inputs/intermediates and object validation still cost resources. Ja
 historical graph memory are unchanged; graph reading adds decompression and a
 logical hash pass while reducing physical I/O and completion hashing.
 
+In a representative same-input replay, a 1,073,599,436-byte TSV became a
+55,038,795-byte gzip and a 174-byte descriptor, saving 94.87% of the graph's
+logical storage. First-generation staging peaked at about 1.35 GB for one
+Build. The TSV, gzip, and descriptor occupied about 1.13 GB together before
+the staged TSV was removed.
+
+For capacity planning, budget separately for the retained APK, analysis bundle,
+and Run payloads, one fixed object per exact Build input, and the retained
+independent and formal generations. An exact fixed-object hit can still publish
+new coverage results when the Run set changes. Replaying an already-published
+input set reused its results with zero new persistent bytes and zero Java calls
+in the same replay.
+
 Before any separately authorized runtime rollout:
 
 1. Validate this source with the installed helper and retained class/exec in a new

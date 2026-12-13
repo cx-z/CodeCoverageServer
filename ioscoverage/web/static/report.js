@@ -2,11 +2,13 @@
     let report = null;
     let selectedFileId = null;
     let selectedFile = null;
+    let requestedFileId = null;
     let refreshTimer = null;
     let administrator = false;
     let refreshing = null;
     let detailRequest = 0;
     let fileSelection = 0;
+    let savingLineMark = false;
     document.getElementById('cycle-id').textContent = cycleId;
 
     function sourceLabel(value, state) {
@@ -67,6 +69,7 @@
         const next = await readCycleView();
         const changed = !report || next.presentation_id !== report.presentation_id ||
           next.report?.orchestration_input_sha256 !== report.report?.orchestration_input_sha256;
+        const permissionsChanged = report?.can_manage_mr_line_marks !== next.can_manage_mr_line_marks;
         report = next;
         document.getElementById('content').hidden = false;
         document.getElementById('page-error').hidden = true;
@@ -74,8 +77,9 @@
         renderBuildMetadata();
         if (changed) {
           detailRequest++; selectedFileId = null; selectedFile = null;
+          if (!savingLineMark) requestedFileId = null;
           renderReport(); renderDetail();
-        }
+        } else if (permissionsChanged) renderDetail();
         setStatus(report.analysis || {status:'succeeded'});
         if (administrator) await refreshAdminState();
         return report;
@@ -97,6 +101,12 @@
       const summary = report.projection.summary;
       document.getElementById('covered').textContent = summary.covered;
       document.getElementById('uncovered').textContent = summary.uncovered;
+      const partial = document.getElementById('partial-summary');
+      partial.hidden = summary.partially_covered == null;
+      partial.textContent = partial.hidden ? '' : `部分覆盖 ${summary.partially_covered} 行`;
+      const marked = document.getElementById('marked-summary');
+      marked.hidden = summary.marked_unreachable == null;
+      marked.textContent = marked.hidden ? '' : `不可达（人工）${summary.marked_unreachable} 行`;
       document.getElementById('not-measurable').textContent = summary.not_measurable;
       document.getElementById('unknown').textContent = summary.unknown;
       document.getElementById('percent').textContent = summary.changed_line_coverage_percent == null ? '—' : `${summary.changed_line_coverage_percent.toFixed(2)}%`;
@@ -126,6 +136,9 @@
       document.getElementById('build-report-meta').textContent = `${build.coverage_engine === 'jacoco' ? `Android / JaCoCo · ${build.variant || '未知 variant'} · 全部可测指令命中才绿；partial 保红。历史来源为独立证据。 ` : ''}正式构建报告：Generation ${build.generation} · Build ${build.current_build_id}${build.build_diff ? ` · 提交 ${build.build_diff.head_sha.slice(0, 8)}` : ''}${coverage}`;
       document.getElementById('updated-at').textContent = build.updated_at ? `构建报告时间 ${new Date(build.updated_at).toLocaleString()}` : '—';
     }
+    function markedSummary(counts) {
+      return `未覆盖 ${counts.uncovered} 行，其中不可达（人工）${counts.marked_unreachable} 行`;
+    }
     function renderFiles() {
       const onlyUncovered = document.getElementById('only-uncovered').checked;
       const files = [...report.projection.files, ...(report.report?.build_source_files || [])].filter(file => !onlyUncovered || file.uncovered > 0);
@@ -134,12 +147,19 @@
         const button = document.createElement('button'); button.className = `file${file.file_id === selectedFileId ? ' active' : ''}`;
         const path = document.createElement('div'); path.className = 'path'; path.textContent = file.kind === 'build_source' ? `完整 Build 源码（非 MR） · ${file.source_root_id} · ${file.repo_relative_path}` : file.repo_relative_path;
         const counts = document.createElement('div'); counts.className = 'counts'; counts.textContent = `✓ ${file.covered}  ✕ ${file.uncovered}  不可测 ${file.not_measurable || 0}  ? ${file.unknown}`;
+        if (file.marked_unreachable != null) {
+          counts.textContent = `✓ ${file.covered} · ${markedSummary(file)} · 不可测 ${file.not_measurable || 0} · ? ${file.unknown}`;
+        }
         button.append(path, counts); button.addEventListener('click', () => loadFile(file.file_id)); list.append(button);
       }
       if (!files.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '没有符合筛选条件的文件'; list.append(empty); }
-      if (selectedFile && onlyUncovered && selectedFile.file.uncovered === 0) { selectedFileId = null; selectedFile = null; renderDetail(); }
+      if (selectedFile && onlyUncovered && selectedFile.file.uncovered === 0) {
+        if (requestedFileId === selectedFileId) requestedFileId = null;
+        selectedFileId = null; selectedFile = null; renderDetail();
+      }
     }
     async function loadFile(fileId, canRetry = true, selection = ++fileSelection) {
+      requestedFileId = fileId;
       const snapshot = report;
       const request = ++detailRequest;
       try {
@@ -165,6 +185,38 @@
         const detail = document.getElementById('detail'); detail.replaceChildren(); const empty = document.createElement('div'); empty.className = 'empty error'; empty.textContent = error.message; detail.append(empty);
       }
     }
+    async function writeLineMark(line) {
+      if (savingLineMark || selectedFile?.presentation_id !== report?.presentation_id) return;
+      const fileId = selectedFile.file.file_id;
+      const payload = {action:line.marked_unreachable ? 'revoke' : 'mark',
+        page_version:selectedFile.page_version, presentation_id:selectedFile.presentation_id,
+        file_id:fileId, line:line.new_line_number};
+      if (line.marked_unreachable) payload.annotation_id = line.marked_unreachable;
+      const status = document.getElementById('mark-status');
+      status.hidden = false;
+      status.textContent = '正在保存标注…';
+      savingLineMark = true;
+      renderDetail();
+      try {
+        await api(`/api/v1/cycles/${cycleId}/mr-line-marks`, {method:'POST',
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        status.textContent = payload.action === 'revoke' ? '已撤销标注' : '已标记为不可达';
+      } catch (error) {
+        status.textContent = error.code === 'presentation_expired'
+          ? 'MR 展示已更新，请核对刷新后的行再操作。' : error.message;
+      } finally {
+        // A poll started before the write may still hold the previous presentation.
+        if (refreshing) await refreshing;
+        const latest = await refresh();
+        const selected = latest && [...latest.projection.files, ...(latest.report?.build_source_files || [])]
+          .find(file => file.file_id === requestedFileId);
+        savingLineMark = false;
+        renderDetail();
+        if (selected && (!document.getElementById('only-uncovered').checked || selected.uncovered > 0)) {
+          await loadFile(selected.file_id, true, fileSelection);
+        }
+      }
+    }
     function renderDetail() {
       const detail = document.getElementById('detail'); detail.replaceChildren();
       if (!selectedFile) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '选择一个文件查看变更行'; detail.append(empty); return; }
@@ -174,12 +226,25 @@
       for (const line of lines) {
         const row = document.createElement('div'); row.className = 'line-row';
         const number = document.createElement('div'); number.className = 'line-number'; number.textContent = line.new_line_number;
-        const state = document.createElement('span'); state.className = `badge badge-${line.state}`; state.textContent = stateLabel(line.state);
+        const state = document.createElement('span');
+        state.className = `badge badge-${line.marked_unreachable ? 'marked-unreachable' : line.state}`;
+        state.textContent = line.marked_unreachable ? '不可达（人工）' : stateLabel(line.state);
+        if (line.marked_unreachable) state.title = 'Marked Unreachable';
         const source = document.createElement('span'); source.className = 'badge source-badge'; source.textContent = sourceLabel(line.coverage_source || (line.instruction_evidence?.historical_evidence ? 'historical_inheritance' : line.state === 'covered' ? 'current_build' : 'none'), line.state);
         if (line.evidence) source.title = `来源 Build ${line.evidence.build_id} · ${line.evidence.git_sha || ''}`;
         if (line.instruction_evidence?.historical_evidence) source.title = line.instruction_evidence.historical_evidence.map(item => `Build ${item.build_id} · ${item.git_sha} · ${item.proof}`).join('\n');
         const code = document.createElement('div'); code.className = 'source'; code.textContent = line.source_text || '';
-        row.append(number, state, source, code); detail.append(row);
+        row.append(number, state, source, code);
+        if (report.can_manage_mr_line_marks && (line.can_mark_unreachable || line.marked_unreachable)) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'mark-action';
+          button.textContent = line.marked_unreachable ? '撤销标注' : '标记为不可达';
+          button.disabled = savingLineMark;
+          button.addEventListener('click', () => writeLineMark(line));
+          row.append(button);
+        }
+        detail.append(row);
       }
     }
     document.getElementById('only-uncovered').addEventListener('change', () => { renderFiles(); renderDetail(); });

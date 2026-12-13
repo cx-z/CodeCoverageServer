@@ -33,10 +33,10 @@ function page() {
     return elements.get(id);
   }};
   const context = vm.createContext({document, URLSearchParams,
-    fetch(path) {
+    fetch(path, options) {
       calls.push(path);
       if (path === '/api/v1/auth/session') return Promise.reject(new Error('anonymous'));
-      return new Promise((resolve, reject) => pending.push({path, resolve, reject}));
+      return new Promise((resolve, reject) => pending.push({path, options, resolve, reject}));
     }, setTimeout:()=>1, clearTimeout:()=>{}});
   vm.runInContext(source, context);
   const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -52,6 +52,7 @@ test('latest MR counts and source are separate from formal build percentage', as
   const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);
   assert.equal(p.calls.at(-1), '/api/v1/cycles/cycle/mr-presentation');
   assert.equal(p.el('not-measurable').textContent, 1);
+  assert.equal(p.el('partial-summary').hidden, true);
   assert.equal(p.el('percent').textContent, '—');
   assert.match(p.el('report-meta').textContent, /new-comm/);
   assert.match(p.el('build-report-meta').textContent, /old-build.*99.83%/);
@@ -361,4 +362,75 @@ test('late Build source detail cannot replace a newer file or generation', async
   updated.report.orchestration_input_sha256 = '8'.repeat(64);
   await p.reply(updated); await stale;
   assert.match(p.el('detail').children[0].textContent, /选择一个文件/);
+});
+
+test('current MR marks and revokes a row without leaving the uncovered filter', async () => {
+  const p = page(); await p.tick();
+  const initial = snapshot();
+  initial.can_manage_mr_line_marks = true;
+  const file = initial.projection.files[0];
+  Object.assign(file, {uncovered:1, marked_unreachable:0});
+  Object.assign(initial.projection.summary, {covered:6, uncovered:2, marked_unreachable:0, partially_covered:1,
+    changed_line_coverage_percent:75});
+  await p.reply(initial);
+  const loading = p.run(`loadFile('${file.file_id}')`);
+  const row = {new_line_number:3, state:'uncovered', source_text:'run()', can_mark_unreachable:true};
+  await p.reply({...detail(initial), lines:[row]}); await loading;
+  p.el('only-uncovered').checked = true;
+  p.el('only-uncovered').handlers.change();
+  let button = p.el('detail').children[0].children[4];
+  assert.equal(button.textContent, '标记为不可达');
+  const mark = button.handlers.click();
+  assert.equal(p.pending[0].path, '/api/v1/cycles/cycle/mr-line-marks');
+  assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'mark', page_version:'123',
+    presentation_id:initial.presentation_id, file_id:file.file_id, line:3});
+  await p.reply({annotation_id:'mark-id', marked:true});
+  const marked = structuredClone(initial); marked.presentation_id = 'b'.repeat(64);
+  marked.projection.summary.marked_unreachable = marked.projection.files[0].marked_unreachable = 1;
+  await p.reply(marked);
+  await p.reply({...detail(marked), lines:[{...row, can_mark_unreachable:false, marked_unreachable:'mark-id'}]});
+  await mark;
+  assert.equal(p.el('percent').textContent, '75.00%');
+  assert.equal(p.el('uncovered').textContent, 2);
+  assert.equal(p.el('partial-summary').hidden, false);
+  assert.equal(p.el('partial-summary').textContent, '部分覆盖 1 行');
+  assert.equal(p.el('marked-summary').textContent, '不可达（人工）1 行');
+  assert.match(p.el('file-list').children[0].children[1].textContent, /其中不可达（人工）1 行/);
+  assert.equal(p.el('detail').children[0].children[1].textContent, '不可达（人工）');
+  button = p.el('detail').children[0].children[4];
+  assert.equal(button.textContent, '撤销标注');
+  const revoke = button.handlers.click();
+  assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'revoke', page_version:'123',
+    presentation_id:marked.presentation_id, file_id:file.file_id, line:3, annotation_id:'mark-id'});
+  await p.reply({annotation_id:'mark-id', marked:false});
+  initial.presentation_id = 'c'.repeat(64);
+  await p.reply(initial);
+  await p.reply({...detail(initial), lines:[row]});
+  await revoke;
+  assert.equal(p.el('marked-summary').textContent, '不可达（人工）0 行');
+  assert.equal(p.el('detail').children[0].children[4].textContent, '标记为不可达');
+});
+
+test('a completed mark reloads the newer file selection against the refreshed presentation', async () => {
+  const p = page(); await p.tick();
+  const initial = twoFiles();
+  initial.can_manage_mr_line_marks = true;
+  const [first, second] = initial.projection.files;
+  await p.reply(initial);
+  const openFirst = p.run(`loadFile('${first.file_id}')`);
+  const eligible = {new_line_number:3, state:'uncovered', source_text:'file A', can_mark_unreachable:true};
+  await p.reply({...detail(initial), lines:[eligible]}); await openFirst;
+  const marking = p.el('detail').children[0].children[4].handlers.click();
+
+  const openSecond = p.run(`loadFile('${second.file_id}')`);
+  await p.reply({...detail(initial, 'file B'), file:second}, 200, 1); await openSecond;
+  await p.reply({annotation_id:'mark-id', marked:true});
+  const latest = {...initial, presentation_id:'b'.repeat(64)};
+  await p.reply(latest);
+
+  assert.equal(p.pending.length, 1);
+  assert.match(p.pending[0].path, /presentation_id=b{64}&file_id=e{64}/);
+  await p.reply({...detail(latest, 'refreshed file B'), file:second}); await marking;
+  assert.equal(p.el('detail').children[0].children[3].textContent, 'refreshed file B');
+  assert.match(p.el('file-list').children[1].className, /active/);
 });

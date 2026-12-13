@@ -55,7 +55,7 @@ class AccountStore:
                 account_table = connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'platform_users'"
                 ).fetchone()
-            if version not in (4, 5) or account_table is None:
+            if version not in (4, 5, 6) or account_table is None:
                 raise AccountStoreError(
                     "database_migration_required", "coverage database must be migrated to v4 first"
                 )

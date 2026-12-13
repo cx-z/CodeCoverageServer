@@ -58,7 +58,7 @@ class ErrorResponseMixin:
 
         if error.code in ("cycle_not_found", "report_file_not_found"):
             status = HTTPStatus.NOT_FOUND
-        elif error.code in ("invalid_uuid", "page_version_unverified"):
+        elif error.code in ("invalid_uuid", "page_version_unverified", "line_not_markable"):
             status = HTTPStatus.BAD_REQUEST
         elif error.code in ("report_not_available", "presentation_expired"):
             status = HTTPStatus.CONFLICT

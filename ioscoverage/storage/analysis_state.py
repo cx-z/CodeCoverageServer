@@ -12,7 +12,7 @@ from typing import Dict, Iterator, List, Mapping, Optional
 
 ANALYSIS_STATE_SCHEMA_VERSION = 1
 ANALYSIS_DATABASE_USER_VERSION = 3
-MAX_DATABASE_USER_VERSION = 5
+MAX_DATABASE_USER_VERSION = 6
 ANALYSIS_STATUSES = ("idle", "queued", "running", "succeeded", "failed")
 ANALYSIS_TRIGGERS = (
     "run_uploaded",

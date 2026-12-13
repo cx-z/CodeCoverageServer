@@ -73,3 +73,5 @@ fresh. Direct report/file, publication/replay/history and offline A07 omit this
 state and retain complete independent proof responsibilities. Identity, TOCTOU,
 consumer table and compatible rollback:
 [MR cold validation](../../docs/android_mr_cold_validation.md).
+
+`POST /api/v1/cycles/<id>/mr-line-marks` applies the existing Web Session, admin/submitter and same-origin checks. `mr_coverage_resolver.py` resolves live MR refs and the latest evidence-bound Cycle presentation before validating the row action. `mr_mark_presentation.py` owns the overlay and binds the write to the observed version, evidence and SQLite revision. Revocation requires the displayed annotation UUID.

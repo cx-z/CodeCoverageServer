@@ -192,6 +192,12 @@ class ProbeRequestHandler(
                 return
             self._handle_gitlab_merge_request_coverage_resolve()
             return
+        mark_match = re.fullmatch(r"/api/v1/cycles/([^/]+)/mr-line-marks", path)
+        if mark_match:
+            principal = self._require_web_user()
+            if principal is not None and self._require_same_origin_for_session_write():
+                self._handle_mr_line_mark_post(mark_match.group(1), principal)
+            return
         retry_match = re.fullmatch(r"/api/v1/cycles/([^/]+)/analysis/retry", path)
         if retry_match:
             principal = self._require_admin()

@@ -22,6 +22,8 @@ from ioscoverage.server.deployment import (
     ServerDeploymentConfigurationError,
 )
 from ioscoverage.server.http.server import ProbeHTTPServer
+from ioscoverage.server.mr_mark_observer import MRMarkObserver
+from ioscoverage.storage.mr_line_marks import MRLineMarkStore
 from ioscoverage.server.mr_coverage_resolver import MergeRequestCoverageResolver
 from ioscoverage.server.repository_sync import (
     DEFAULT_REPOSITORY_SYNC_INTERVAL_SECONDS,
@@ -124,9 +126,10 @@ def create_server(
             logger or logging.getLogger("ios_coverage_server.null"),
             interval_seconds=cleanup_interval_seconds,
         )
+    mark_observer = MRMarkObserver(MRLineMarkStore(runtime_paths.database), project_registry)
     merge_request_coverage_resolver = (
         MergeRequestCoverageResolver(
-            gitlab_mr_client, coverage_store, analysis_state_store, report_store
+            gitlab_mr_client, coverage_store, analysis_state_store, report_store, mark_observer
         )
         if gitlab_mr_client is not None
         else None
@@ -136,6 +139,7 @@ def create_server(
             coverage_store, gitlab_mr_client,
             logger or logging.getLogger("ios_coverage_server.null"),
             interval_seconds=repository_sync_interval_seconds,
+            mark_observer=mark_observer,
             runtime_lock_descriptor=(runtime_process_lock.lease_descriptor
                                      if runtime_process_lock is not None else None),
         )

@@ -35,14 +35,14 @@ class GitRepositorySynchronizer:
         self.command_timeout_seconds = command_timeout_seconds
         self._active = None
 
-    def synchronize(self, merge_request, required_shas=()):
-        """Fetches both branch histories, verifies exact commits, and retains their refs."""
+    def synchronize(self, merge_request, required_shas=(), *, observed_shas=()):
+        """Retains required refs and returns failure codes for optional historical refs."""
 
         definition = self.registry.require(merge_request.project)
         repository = self.registry.repository(definition.project)
         shas = tuple(sorted(set((merge_request.base_sha, merge_request.start_sha,
                                  merge_request.head_sha, *required_shas))))
-        if any(not isinstance(sha, str) or not GIT_SHA_PATTERN.fullmatch(sha) for sha in shas):
+        if any(not isinstance(sha, str) or not GIT_SHA_PATTERN.fullmatch(sha) for sha in (*shas, *observed_shas)):
             raise RepositorySyncError("repository_sync_invalid_sha", "required commit identity is invalid")
         branches = sorted(set((merge_request.source_branch, merge_request.target_branch)))
         for branch in branches:
@@ -60,12 +60,28 @@ class GitRepositorySynchronizer:
             branch, hashlib.sha256(branch.encode("utf-8")).hexdigest()) for branch in branches]
         self._fetch(repository.path, refspecs)
         for sha in shas:
-            if not self._has_commit(repository.path, sha):
-                self._fetch(repository.path, [sha + ":refs/ioscoverage/commits/" + sha])
-            if not self._has_commit(repository.path, sha):
-                raise RepositorySyncError("repository_sync_object_missing", "required commit is unavailable after synchronization")
-            # Keep immutable inputs reachable even after subsequent force pushes.
-            self._run(repository.path, ["update-ref", "refs/ioscoverage/commits/" + sha, sha])
+            self._retain_commit(repository.path, sha)
+        failed_observations = []
+        for sha in dict.fromkeys(observed_shas):
+            if sha in shas:
+                continue
+            try:
+                self._retain_commit(repository.path, sha)
+            except RepositorySyncError as error:
+                if error.code in ("repository_sync_stopping", "repository_sync_termination_failed"):
+                    raise
+                failed_observations.append(error.code)
+        return tuple(failed_observations)
+
+    def _retain_commit(self, path, sha):
+        """Keeps an exact snapshot reachable even after a force push."""
+
+        ref = "refs/ioscoverage/commits/" + sha
+        if not self._has_commit(path, sha):
+            self._fetch(path, [sha + ":" + ref])
+        if not self._has_commit(path, sha):
+            raise RepositorySyncError("repository_sync_object_missing", "required commit is unavailable after synchronization")
+        self._run(path, ["update-ref", ref, sha])
 
     @staticmethod
     def _matches_project(url, gitlab):

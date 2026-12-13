@@ -40,3 +40,8 @@
     .source-badge { color:var(--blue); background:color-mix(in srgb,var(--blue) 12%,transparent); }
     .error { color:var(--red); white-space:pre-wrap; }
     @media (max-width:850px) { .cards { grid-template-columns:repeat(2,1fr); } .workspace { grid-template-columns:1fr; } .file-list { border-right:0; border-bottom:1px solid var(--line); max-height:36vh; } .line-row { grid-template-columns:46px 92px 1fr; } .line-row .source { grid-column:1/-1; } }
+    .badge-marked-unreachable { color:var(--purple); background:color-mix(in srgb,var(--purple) 14%,transparent); }
+    .mark-action { grid-column:4; justify-self:start; padding:3px 8px; font-size:12px; color:var(--blue); background:transparent; border-color:var(--line); }
+    .mark-action:disabled { opacity:.6; cursor:wait; }
+    .mark-status { padding:8px 16px; color:var(--muted); border-bottom:1px solid var(--line); }
+    @media (max-width:850px) { .mark-action { grid-column:1/-1; } }

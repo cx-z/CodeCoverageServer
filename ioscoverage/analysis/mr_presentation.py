@@ -5,7 +5,7 @@ import copy
 from collections import Counter
 from pathlib import PurePosixPath
 
-from ioscoverage.analysis.diff.git_diff_parser import GitDiffParseError, parse_name_status_z, parse_unified_zero_patch
+from ioscoverage.analysis.diff.git_diff_parser import GitDiffParseError
 from ioscoverage.storage.coverage_store import CoverageStoreError
 from ioscoverage.analysis.mapping.coverage_export import (
     CoverageExportError, fixed_git_sources, normalize_coverage_export, regions_for_source_line,
@@ -13,6 +13,7 @@ from ioscoverage.analysis.mapping.coverage_export import (
 from ioscoverage.analysis.mapping.source_region import (
     SourceRegionMappingError, build_file_line_mapping, select_file_diff,
 )
+from ioscoverage.analysis.mapping.mr_file_identity import fixed_diff, unique_rename
 from ioscoverage.analysis.mapping.mr_lines import verified_line_mapping
 from ioscoverage.analysis.mapping.file_classification import is_non_instrumented_file
 from ioscoverage.analysis.mapping.source_non_executable import non_executable_lines, supports_non_executable_classification
@@ -34,23 +35,37 @@ def counts(lines, *, coverage_available):
             "changed_line_coverage_percent": states["covered"] / measurable * 100 if measurable else None}
 
 
-def exclude_snapshot_non_executable(snapshot, source_loader):
+def observed_line_evidence(line):
+    """Reads compiled measurement and any actual hit from a verified formal line."""
+
+    instructions = line.get("instruction_evidence")
+    if instructions is not None:
+        covered = instructions.get("covered", 0)
+        return (covered + instructions.get("missed", 0) > 0,
+                covered > 0 or bool(instructions.get("historical_evidence")))
+    regions = line.get("regions", ())
+    return bool(regions), any(region["covered"] or (region.get("count") or 0) > 0 for region in regions)
+
+
+def exclude_snapshot_non_executable(snapshot, source_loader, *, mark_evidence=False):
     """Excludes proven configuration/resource data and syntax-only lines from strict MR display.
 
     Formal reports stay immutable. Full fixed source supplies lexical context;
     missing source leaves the verified report decision intact and permits retry.
+    The Cycle evidence flags require the report row to match that fixed source.
     """
 
     result = copy.deepcopy(snapshot)
     changed = False
     for file in result["files"]:
         non_instrumented = is_non_instrumented_file(file["repo_relative_path"])
-        if not non_instrumented and not supports_non_executable_classification(file["repo_relative_path"]):
+        if not mark_evidence and not non_instrumented and not supports_non_executable_classification(file["repo_relative_path"]):
             continue
         detail = result["details"][file["file_id"]]
         try:
             source = source_loader(file["repo_relative_path"])
             excluded = non_executable_lines(file["repo_relative_path"], source)
+            source_lines = source.splitlines()
         except LOCAL_ERRORS:
             result["retryable"] = True
             continue
@@ -63,6 +78,14 @@ def exclude_snapshot_non_executable(snapshot, source_loader):
                 line.update(state="not_measurable", reason=reason, regions=[], coverage_source="none")
                 line.pop("evidence", None)
                 file_changed = changed = True
+            elif mark_evidence and line["state"] == "uncovered":
+                number = line["new_line_number"]
+                if 0 < number <= len(source_lines) and source_lines[number - 1] == line.get("source_text"):
+                    measured, hit = observed_line_evidence(line)
+                    if hit:
+                        line["_partial_hit"] = True
+                    elif measured:
+                        line["_mark_evidence"] = True
         if file_changed:
             file.update(counts(detail["lines"], coverage_available=True))
             detail["file"] = file
@@ -234,6 +257,11 @@ class MergeRequestPresentation:
                         decision = {"state": "not_measurable", "reason": "unchanged_compiler_classification"}
                     else:
                         decision = {"state": "uncovered", "reason": "no_applicable_complete_hit"}
+                    if decision["state"] == "uncovered":
+                        if any(value.get("partial_hit") for value in options):
+                            decision["_partial_hit"] = True
+                        elif any(value.get("measured") or value.get("mark_measured") for value in options):
+                            decision["_mark_evidence"] = True
                     lines.append({"new_line_number": number, "source_text": current_lines[number - 1],
                                   "regions": [], "coverage_source": "none", **decision})
             except LOCAL_ERRORS:
@@ -252,8 +280,7 @@ class MergeRequestPresentation:
     def _diff(self, old_sha, new_sha):
         """Parses only the registry repository's deterministic fixed-object diff."""
 
-        status, patch = self.repository.diff_text(old_sha, new_sha)
-        return parse_unified_zero_patch(patch, parse_name_status_z(status))
+        return fixed_diff(self.repository, old_sha, new_sha)
 
     def _file_evidence(self, path, current, entry):
         """Resolves only a Git unchanged path or one-to-one rename; never searches text."""
@@ -266,7 +293,9 @@ class MergeRequestPresentation:
                 return None
             if change is not None and change.status == "A":
                 return {"new": True}
-            if change is not None and change.status == "R" and not self._unique_rename(change, entry):
+            if change is not None and change.status == "R" and not unique_rename(
+                    self.repository, change, entry["diff"], entry["build"]["git_sha"],
+                    entry["target_sha"], self.rename_checks):
                 return None
             historical_path = change.old_path if change else path
             old = entry["source"](historical_path)
@@ -277,29 +306,6 @@ class MergeRequestPresentation:
         except LOCAL_ERRORS:
             self.retryable = True
             return None
-
-    def _unique_rename(self, change, entry):
-        """Vetoes competing fixed path identities without penalizing unrelated files.
-
-        Git supplies both the positive rename/hunk identity and the competing
-        pair decisions; source similarity in this layer never creates green.
-        """
-
-        sources = (item.old_path for item in entry["diff"] if item.status in ("D", "R"))
-        targets = (item.new_path for item in entry["diff"] if item.status in ("A", "R"))
-        return not any(path != change.old_path and self._competing_rename(entry, path, change.new_path)
-                       for path in sources) and not any(
-            path != change.new_path and self._competing_rename(entry, change.old_path, path) for path in targets)
-
-    def _competing_rename(self, entry, old_path, new_path):
-        """Checks each relevant pair once with Git's fixed, literal-path rename operation."""
-
-        key = (entry["build"]["git_sha"], entry["target_sha"], old_path, new_path)
-        if key not in self.rename_checks:
-            status = parse_name_status_z(self.repository.rename_status(*key))
-            self.rename_checks[key] = any(item.status == "R" and item.old_path == old_path and
-                                          item.new_path == new_path for item in status)
-        return self.rename_checks[key]
 
     def _line_evidence(self, number, entry):
         """Requires a complete same-Build line hit; edits never inherit an old gray state."""
@@ -322,7 +328,7 @@ class MergeRequestPresentation:
                 return {'state':'unknown'}
             if line['covered'] <= 0 or line['missed'] != 0 or line['state'] != 'covered':
                 return {'state':'uncovered','measured':True,
-                        'current_measured':entry.get('current_build',False)}
+                        'current_measured':entry.get('current_build',False), 'partial_hit': line['covered'] > 0}
             return dict(state='covered',coverage_source='current_build' if entry.get('current_build') else 'historical_inheritance',evidence=dict(
                 build_id=entry['build']['id'],git_sha=entry['build']['git_sha'],
                 input_set_sha256=entry['item']['input_set_sha256'],export_sha256=entry['item']['export_sha256'],
@@ -344,11 +350,15 @@ class MergeRequestPresentation:
                     return dict(state='covered',coverage_source='historical_inheritance',evidence=dict(
                         build_id=entry['build']['id'],git_sha=entry['build']['git_sha'],
                         **entry['evidence_identity']))
-                measured = raw.get('covered',0) + raw.get('missed',0) > 0
+                measured, partial_hit = observed_line_evidence(line)
                 return {'state':'uncovered','measured':measured,
-                        'current_measured':measured and entry['build']['git_sha'] == entry['target_sha']}
+                        'current_measured':measured and entry['build']['git_sha'] == entry['target_sha'],
+                        'partial_hit': partial_hit}
             if line and line["state"] == "covered" and line["regions"] and all(region["covered"] for region in line["regions"]):
                 return {"state": "covered", "coverage_source": line["coverage_source"], "regions": line["regions"]}
+            if line and line["state"] == "uncovered":
+                measured, partial_hit = observed_line_evidence(line)
+                return {"state": "uncovered", "mark_measured": measured, "partial_hit": partial_hit}
             return {"state": "uncovered"}
         coverage = entry["coverage"]
         if path in coverage.conflicted_paths:
@@ -360,7 +370,7 @@ class MergeRequestPresentation:
         if not related:
             return {"state": "not_measurable"}
         if not all(region.count > 0 for region in related):
-            return {"state": "uncovered", "measured": True}
+            return {"state": "uncovered", "measured": True, "partial_hit": any(region.count > 0 for region in related)}
         return {"state": "covered", "coverage_source": "historical_inheritance",
                 "evidence": {"build_id": entry["build"]["id"], "git_sha": entry["build"]["git_sha"],
                              "input_set_sha256": entry["item"]["input_set_sha256"],

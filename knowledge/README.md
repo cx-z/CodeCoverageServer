@@ -60,6 +60,7 @@ See [architecture](architecture.md) for allowed dependencies and [invariants](in
 | --- | --- |
 | Service startup, HTTP route, auth, multipart, error or logging | `modules/server.md`, then the relevant workflow |
 | Accounts, Sessions, packaging scope or user-Cycle visibility | `modules/server.md`, `modules/storage.md`, `workflows/cycle_creation.md`; exact matrix in `docs/api.md` |
+| Current MR manual unreachable marks | `workflows/coverage_report.md`, `workflows/repository_sync.md`, `modules/storage.md`, `modules/server.md`, `modules/web.md` |
 | Browser list/report/probe page | `modules/web.md`, `workflows/coverage_report.md` |
 | Indexed Run provenance, gzip transport or strict receipt echoes | `workflows/run_upload.md`, `modules/storage.md`, `modules/server.md` |
 | Cycle/Build/Run persistence, SQLite or file integrity | `modules/storage.md`, relevant workflow |

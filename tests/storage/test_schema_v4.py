@@ -48,7 +48,7 @@ class SchemaV4MigrationTests(unittest.TestCase):
             XcodeArtifactValidator(Path("/Applications/Xcode263.app/Contents/Developer")),
         )
 
-    def test_empty_database_initializes_directly_at_v4_and_is_idempotent(self) -> None:
+    def test_empty_database_initializes_at_latest_version_and_is_idempotent(self) -> None:
         """Creates all account tables and permits a repeated initialization."""
 
         self.make_store()
@@ -61,9 +61,10 @@ class SchemaV4MigrationTests(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
         self.assertTrue(
-            {"platform_users", "web_sessions", "cycle_submitters"}.issubset(tables)
+            {"platform_users", "web_sessions", "cycle_submitters",
+             "mr_mark_state", "mr_mark_observations", "mr_line_marks"}.issubset(tables)
         )
 
     def test_v3_database_upgrades_without_changing_coverage_or_analysis_rows(self) -> None:
@@ -147,7 +148,7 @@ class SchemaV4MigrationTests(unittest.TestCase):
             }
             version = connection.execute("PRAGMA user_version").fetchone()[0]
         self.assertEqual(before, after)
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
 
     def test_future_database_version_is_rejected_without_mutation(self) -> None:
         """Fails closed before applying schema statements to an unknown future database."""

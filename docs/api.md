@@ -550,9 +550,24 @@ GET /api/v1/cycles/<cycle_id>/mr-presentation?page_version=<id>&presentation_id=
 
 鉴权沿用 report 的只读边界（`anonymous_read=true` 时允许匿名，否则要求有效身份；无效 Bearer 始终拒绝）。摘要请求不接受 query；详情必须恰好提供上述三个参数各一次。Cycle 关联的 MR URL 由服务端读取，浏览器不能指定 Git SHA、MR URL、仓库或文件路径。
 
-摘要返回与 schema 2 相同的投影形状；Cycle GET 保留当前 MR 比例，扩展 POST 的非严格匹配摘要与详情在输出边界保持旧版分类口径，转换仅作用于请求副本，不修改共享缓存、presentation ID 或逐行证据。服务端发现最新 GitLab diff ID，并验证其完整三 SHA 与当前 MR 一致后，复用现有投影和缓存。详情按同一 Cycle 和已签发的不可变身份读取；过期返回 `presentation_expired`，必须重新取摘要。映射行额外提供固定目标提交的 `source_text`，源码不可读时保持 unknown。正式报告内容、时间、百分比和编译分母不随此读取改变；有成功报告的 MR 投影按当前 `covered / (covered + uncovered)` 计算百分比，分母为 0 时为 null。没有关联 MR 的历史 Cycle 返回 `status:build_report`、空 MR/投影 ID 和正式报告投影，其详情继续使用原 report/file API。Cycle 浏览器遇到不支持的 MR 状态、无法验证的 MR 版本或 GitLab/网络故障时，也会独立调用正式 `/report` 与 file API 保留构建报告浏览，并明确标注当前不是最新 MR diff；该浏览器回退不改变 MR resolver 的拒绝标注语义或正式报告口径。
+摘要返回与 schema 2 相同的投影形状；Cycle GET 保留当前 MR 比例，扩展 POST 的非严格匹配摘要与详情在输出边界保持旧版分类口径，转换只作用于请求副本。Cycle 网页在共享基础投影上附加人工标注，并签发独立的展示 ID。服务端发现最新 GitLab diff ID，并验证其完整三 SHA 与当前 MR 一致后，复用现有投影和缓存。详情按同一 Cycle 和已签发的不可变身份读取；过期返回 `presentation_expired`，必须重新取摘要。映射行额外提供固定目标提交的 `source_text`，源码不可读时保持 unknown。正式报告内容、时间、百分比和编译分母不随此读取改变；有成功报告的 MR 投影按当前 `covered / (covered + uncovered)` 计算百分比，分母为 0 时为 null。没有关联 MR 的历史 Cycle 返回 `status:build_report`、空 MR/投影 ID 和正式报告投影，其详情继续使用原 report/file API。Cycle 浏览器遇到不支持的 MR 状态、无法验证的 MR 版本或 GitLab/网络故障时，也会独立调用正式 `/report` 与 file API 保留构建报告浏览，并明确标注当前不是最新 MR diff；该浏览器回退不改变 MR resolver 的拒绝标注语义或正式报告口径。
 
 Cycle GET 入口在 MR 有效但尚无成功构建报告时，可返回 `status: "diff_only"`、`report: null`、`build_count`、`notice` 和已验证的不可变 `projection/presentation_id/page_version`。此时复用固定 Git 投影但不提供任何构建证据；已知不可插桩文件为 `not_measurable`，其他可读变更行无命中证据，覆盖率为 null。浏览器提示“尚无构建包”或“尚无成功构建报告”，文件详情仍携带签发的同一组身份。正式 `/report` 继续返回 `report_not_available`；扩展 POST 的 schema 1/2 仍要求成功报告，不受此 Cycle 页面能力扩展影响。
+
+Cycle 当前 MR 的 `projection.summary.partially_covered` 是整数，统计具有适用命中证据且仍为 `uncovered` 的行。网页在 Uncovered 卡片显示此子计数，覆盖率仍按 `covered / (covered + uncovered)` 计算。
+
+### 当前 MR 行的不可达（人工）标注
+
+```text
+POST /api/v1/cycles/<cycle_id>/mr-line-marks
+Content-Type: application/json
+```
+
+请求使用 Web Session 和同源 `Origin/Host`。同一 Cycle 的提交者及管理员可标记和撤销共享标注。该接口以当前投影校验变更行、固定源码及覆盖证据。新增标注要求当前行可测量且零命中。行身份暂无法核对时，页面暂缓显示原标注并继续展示基础覆盖。等待期间创建的标注若在身份核对后证实指向同一行，以用户后续的标注或撤销为准。
+
+请求包含 `action`（`mark` 或 `revoke`）、`page_version`、`presentation_id`、`file_id`、正整数新侧行号 `line`。撤销还必须提供行详情返回的 `annotation_id`。成功返回 HTTP 200 和 `{annotation_id, marked}`。相同创建请求在原标注仍有效且覆盖证据身份相同时可以重放，返回同一 ID。提交前独立覆盖证据发布发生变化时，即使正式报告代次相同，也返回 HTTP 409 `presentation_expired`。其他过期展示或过期标注 ID 返回 HTTP 409 `presentation_expired`，应读取最新摘要和详情。无资格行返回 HTTP 400 `line_not_markable`。
+
+Cycle 摘要的 `can_manage_mr_line_marks` 表示当前账号的操作权限。MR 与文件摘要各有整数 `marked_unreachable`。行详情以 `can_mark_unreachable: true` 表示可创建的行，以 `marked_unreachable: "<annotation UUID>"` 表示已有有效标注。标注行的覆盖状态依旧为 `uncovered`，包含于未覆盖行数、未覆盖过滤结果及已有覆盖率的分母。标注和撤销后重新获取展示 ID。正式报告和 GitLab 扩展仍使用原协议。
 
 ### 兼容 MR resolver schema 1
 

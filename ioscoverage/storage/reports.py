@@ -112,18 +112,27 @@ class CoverageReportStore:
         return {"files": loaded["files"], "summary": expected["summary"], "details": details,
                 **loaded.get("android_evidence", {})}
 
-    def get_mr_evidence_references(self, cycle_id, report):
-        """Discover cache inputs; Android selection is deferred to cold evidence loading."""
+    def discover_mr_evidence_references(self, cycle_id, report):
+        """Reads independent publication identities without loading report or export bodies."""
 
         cycle_id = self._normalize_uuid(cycle_id)
-        if report.get('coverage_engine') == 'jacoco':
-            from ioscoverage.storage.android_evidence import references
-            return references(self.analysis_root,cycle_id)
-        store = BuildEvidenceStore(self.analysis_root)
         try:
-            references = store.references(cycle_id)
+            if report.get("coverage_engine") == "jacoco":
+                from ioscoverage.storage.android_evidence import references
+                return references(self.analysis_root, cycle_id)
+            return BuildEvidenceStore(self.analysis_root).references(cycle_id)
         except (OSError, ValueError) as error:
             raise CoverageReportError("report_result_invalid", "Independent evidence identity is unavailable") from error
+
+    def get_mr_evidence_references(self, cycle_id, report, *, discovered=None):
+        """Selects discovery inputs; Android selection is deferred to cold evidence loading."""
+
+        cycle_id = self._normalize_uuid(cycle_id)
+        references = (CoverageReportStore.discover_mr_evidence_references(self, cycle_id, report)
+                      if discovered is None else discovered)
+        if report.get("coverage_engine") == "jacoco":
+            return references
+        store = BuildEvidenceStore(self.analysis_root)
         if not references:
             return []
         directory = self.orchestration_root / cycle_id / report["orchestration_input_sha256"]

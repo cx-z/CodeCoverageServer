@@ -97,6 +97,8 @@ Android 容量必须按计划的 Build 数、Run 字节数和实际分析输入�
 由兼容的新服务校验后重放；禁用分析不等同于已停止 Android 接收入口。真实迁移、
 接收入口关闭演练及部署仍须以实际验收记录为准，不能从自动化通过推断已部署。
 
+SQLite v6 在正常启动时为当前 MR 增加标注及版本观察表。回退到 v6 之前的服务代码时，需要停写并恢复升级前的一致运行时快照。
+
 `RuntimePaths` 是服务端、后台分析器和诊断 CLI 的唯一运行路径事实源。runtime root 会规范化为绝对路径，不能是文件系统根；HTTP 和 CLI 都不能分别覆盖数据库、data、analysis、logs、Token 或项目仓库位置。
 
 运行目录可能包含私有仓库路径、内部项目名和设备上传数据，因此必须保持在源码仓库外。仓库根的 `.gitignore` 也防护误放的 `runtime/`、`state/`、`instance/`、`data/`、`analysis/`、`logs/`、Token、SQLite、profile 和日志文件；发布前还应运行 `python3 scripts/check_public_repository.py`。

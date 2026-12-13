@@ -6,11 +6,14 @@ import time
 from collections import OrderedDict
 from concurrent.futures import Future, TimeoutError
 
+from ioscoverage.integrations.gitlab_mr import GitLabMRClientError
 from ioscoverage.integrations.git_sync import GitRepositorySynchronizer, RepositorySyncError
 from ioscoverage.server.logging import write_log
+from ioscoverage.server.mr_mark_observer import RECOVERY_BATCH_SIZE
 
 
 DEFAULT_REPOSITORY_SYNC_INTERVAL_SECONDS = 60.0
+MARK_RECOVERY_PROOF_SECONDS = 2.0
 
 
 class RepositorySyncService:
@@ -18,7 +21,7 @@ class RepositorySyncService:
 
     def __init__(self, coverage_store, gitlab_client, logger,
                  interval_seconds=DEFAULT_REPOSITORY_SYNC_INTERVAL_SECONDS,
-                 runtime_lock_descriptor=None):
+                 runtime_lock_descriptor=None, mark_observer=None):
         """Captures trusted collaborators without modifying Cycle or analysis state."""
 
         if interval_seconds <= 0:
@@ -26,12 +29,15 @@ class RepositorySyncService:
         self.coverage_store = coverage_store
         self.gitlab_client = gitlab_client
         self.logger = logger
+        self.mark_observer = mark_observer
         self.interval_seconds = interval_seconds
         self._condition = threading.Condition()
         self._cancellation = threading.Event()
         self._requests = {}
         self._queue = OrderedDict()
         self._worker = None
+        # Only the sync worker advances recovery rounds. Observations remain durable.
+        self._mark_recovery_progress = {}
         self._synchronizer = GitRepositorySynchronizer(
             coverage_store.project_registry, self._cancellation, runtime_lock_descriptor)
 
@@ -146,10 +152,79 @@ class RepositorySyncService:
         """Re-queries registry-bounded MR identity and synchronizes without advancing head."""
 
         cycle = self.coverage_store.get_cycle(cycle_id)
+        if required_shas or self.mark_observer is None:
+            merge_request = self._fetch_cycle_mr(cycle)
+            self._synchronizer.synchronize(merge_request, required_shas)
+        else:
+            merge_request = self._synchronize_with_marks(cycle)
+        write_log(self.logger, "repository_synchronized", cycle_id=cycle_id,
+                  project=merge_request.project)
+
+    def _fetch_cycle_mr(self, cycle):
+        """Confirms the fetched MR still matches its registered Cycle."""
+
         merge_request = self.gitlab_client.fetch(cycle.get("mr_url"))
         if (merge_request.project != cycle["project"]
                 or str(merge_request.iid) != str(cycle.get("mr_iid"))):
             raise RepositorySyncError("repository_sync_mr_mismatch", "MR does not match the registered Cycle")
-        self._synchronizer.synchronize(merge_request, required_shas)
-        write_log(self.logger, "repository_synchronized", cycle_id=cycle_id,
-                  project=merge_request.project)
+        return merge_request
+
+    def _synchronize_with_marks(self, cycle):
+        """Retains a bounded batch of historical heads and retries ordered line proof."""
+
+        cycle_id = cycle["id"]
+        observer = self.mark_observer
+        with observer.ordered_intake(cycle_id, blocking=False) as acquired:
+            if acquired:
+                merge_request = self._fetch_cycle_mr(cycle)
+                if not self._cancellation.is_set() and observer.store.tracks_marks(cycle_id):
+                    self._observe_line_marks(cycle, merge_request)
+        if not acquired:
+            # The Web request owns observation intake. Keep the sync queue moving.
+            merge_request = self._fetch_cycle_mr(cycle)
+        current = {merge_request.base_sha, merge_request.start_sha, merge_request.head_sha}
+        through, batch = self._mark_recovery_batch(cycle_id, current)
+        observed_shas = tuple(item["head_sha"] for item in batch)
+        failed = ()
+        try:
+            failed = self._synchronizer.synchronize(merge_request, observed_shas=observed_shas)
+            if batch:
+                # Optional failures are retried on the next round so later heads get a turn.
+                self._mark_recovery_progress[cycle_id] = (batch[-1]["first_version"], through)
+            else:
+                self._mark_recovery_progress.pop(cycle_id, None)
+        finally:
+            reason = observer.reconcile(
+                cycle_id, merge_request.project, self._cancellation.is_set,
+                deadline=time.monotonic() + MARK_RECOVERY_PROOF_SECONDS)
+            if not self._cancellation.is_set() and (failed or reason):
+                write_log(self.logger, "mr_mark_recovery_pending", level=logging.WARNING,
+                          cycle_id=cycle_id, failed_fetches=len(failed or ()),
+                          fetch_reason=failed[0] if failed else None, proof_reason=reason)
+        return merge_request
+
+    def _mark_recovery_batch(self, cycle_id, current):
+        """Walks a fixed observation range, then revisits outstanding heads."""
+
+        store = self.mark_observer.store
+        after, through = self._mark_recovery_progress.get(cycle_id, ("", None))
+        limit = RECOVERY_BATCH_SIZE + len(current)
+        through, pending = store.pending_heads(cycle_id, limit, after=after, through=through)
+        batch = tuple(item for item in pending if item["head_sha"] not in current)[:RECOVERY_BATCH_SIZE]
+        if not batch and after:
+            through, pending = store.pending_heads(cycle_id, limit)
+            batch = tuple(item for item in pending if item["head_sha"] not in current)[:RECOVERY_BATCH_SIZE]
+        return through, batch
+
+    def _observe_line_marks(self, cycle, merge_request):
+        """Records the verified diff ID before Git fetch can fail or the live MR advances."""
+
+        try:
+            version = self.gitlab_client.fetch_latest_version(cycle["mr_url"])
+        except GitLabMRClientError as error:
+            write_log(self.logger, "mr_mark_observation_pending", level=logging.WARNING,
+                      cycle_id=cycle["id"], reason=error.code)
+            return
+        diff = {name: getattr(merge_request, name) for name in ("base_sha", "start_sha", "head_sha")}
+        if version["diff"] == diff:
+            self.mark_observer.observe(cycle["id"], version["id"], diff)

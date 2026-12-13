@@ -19,12 +19,12 @@ from ioscoverage.integrations.git_repository import GitRepositoryError
 from ioscoverage.storage.common import *
 
 
-DATABASE_USER_VERSION = 5
+DATABASE_USER_VERSION = 6
 
 
 class SchemaMixin:
     def _initialize_schema(self) -> None:
-        """Applies the additive v4 schema without rewriting existing coverage data."""
+        """Upgrades supported SQLite schemas in order."""
 
         with self._database() as connection:
             current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
@@ -32,7 +32,11 @@ class SchemaMixin:
                 raise CoverageStoreError(
                     "unsupported_database_schema", "coverage database is newer than this server"
                 )
+            if current_version == DATABASE_USER_VERSION:
+                return
+            from ioscoverage.storage.schema_v6 import migrate_v6
             if current_version == 5:
+                migrate_v6(connection)
                 return
             connection.executescript(
                 """
@@ -191,3 +195,4 @@ class SchemaMixin:
 
             from ioscoverage.storage.schema_v5 import migrate_v5
             migrate_v5(connection)
+            migrate_v6(connection)

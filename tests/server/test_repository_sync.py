@@ -10,7 +10,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from ioscoverage.integrations.git_sync import RepositorySyncError
 from ioscoverage.integrations.gitlab_mr import GitLabMRClientError
@@ -19,8 +19,11 @@ from ioscoverage.runtime import RuntimePaths
 from ioscoverage.server.bootstrap import create_server
 from ioscoverage.server.http.routes.builds import BuildRoutesMixin
 from ioscoverage.server.http.server import ProbeHTTPServer
+from ioscoverage.server.mr_mark_observer import MRMarkObserver
 from ioscoverage.server.repository_sync import RepositorySyncService
+from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.coverage_store import CoverageStore, CoverageStoreError
+from ioscoverage.storage.mr_line_marks import MRLineMarkStore
 from tests.integrations.test_git_sync import GitSyncWorkspace
 
 
@@ -63,6 +66,75 @@ class RepositorySyncServiceTests(unittest.TestCase):
         after = self.store.get_cycle(self.cycle["id"])
         for key in ("head_sha", "base_sha", "updated_at"):
             self.assertEqual(after[key], self.cycle[key])
+
+    def test_historical_batch_advances_past_heads_kept_by_an_ambiguous_mark(self):
+        """Uses a real bare origin to recover a later mark despite an older blocked cursor."""
+
+        workspace = self.workspace
+        cycle_id = self.cycle["id"]
+        marks = MRLineMarkStore(self.store.database_path)
+        AnalysisStateStore(self.store.database_path)
+        self.service.mark_observer = MRMarkObserver(marks, workspace.registry)
+
+        def show(version, head):
+            """Publishes the fixture's current source branch and verified MR version."""
+
+            workspace.git(workspace.developer, "push", "-q", "--force", "origin", "feature/test")
+            workspace.mr = replace(workspace.mr, head_sha=head)
+            self.gitlab.fetch_latest_version = lambda url: {
+                "id": version,
+                "diff": {"base_sha": workspace.base, "start_sha": workspace.base, "head_sha": head},
+            }
+
+        def create_mark(version, head, line):
+            """Creates an active mark against the fixture's verified version."""
+
+            state, *_ = marks.snapshot(cycle_id)
+            return marks.write(
+                cycle_id, marks.version_key(version), state["revision"], None, "fixture",
+                "source.txt", line, head, "presentation", "evidence", None, lambda: None,
+            )["annotation_id"]
+
+        original = workspace.commit("base\nalpha()\nseparator()\ntracked()\ntail()\n")
+        show("120", original)
+        self.service._synchronize_cycle(cycle_id, ())
+        marks.observe(cycle_id, "120", original)
+        blocked = create_mark("120", original, 2)
+
+        duplicate_source = "base\nalpha()\nalpha()\nseparator()\ntracked()\ntail()\n"
+        duplicate = workspace.commit(duplicate_source)
+        show("121", duplicate)
+        self.service._synchronize_cycle(cycle_id, ())
+        later_source = duplicate_source + "other()\n"
+        later = workspace.commit(later_source)
+        show("122", later)
+        self.service._synchronize_cycle(cycle_id, ())
+        affected = create_mark("122", later, 5)
+
+        edited = workspace.commit(later_source.replace("tracked()", "changed()"))
+        marks.observe(cycle_id, "123", edited)
+        workspace.git(workspace.developer, "push", "-q", "origin",
+                      edited + ":refs/heads/fixed-fixture-recovery")
+        workspace.git(workspace.developer, "reset", "--hard", later)
+        restored = workspace.commit(later_source + "restored()\n")
+        show("124", restored)
+        self.assertFalse(workspace.has_commit(edited))
+
+        synchronizer = self.service._synchronizer
+        with patch.object(synchronizer, "synchronize", wraps=synchronizer.synchronize) as sync:
+            for _ in range(3):
+                self.service._synchronize_cycle(cycle_id, ())
+        batches = [call.kwargs["observed_shas"] for call in sync.call_args_list]
+        self.assertTrue(all(len(batch) <= 2 for batch in batches))
+        self.assertIn(edited, {head for batch in batches for head in batch})
+        self.assertTrue(workspace.has_commit(edited))
+        _, active, *_ = marks.snapshot(cycle_id)
+        self.assertEqual([(mark["id"], mark["version"]) for mark in active],
+                         [(blocked, marks.version_key("120"))])
+        with marks._database() as connection:
+            status = connection.execute("SELECT status, version FROM mr_line_marks WHERE id = ?",
+                                        (affected,)).fetchone()
+        self.assertEqual(tuple(status), ("invalidated", marks.version_key("123")))
 
     def test_failed_mr_is_retried_on_a_later_sweep(self):
         """Keeps the worker alive after GitLab failure and recovers on a later sweep."""

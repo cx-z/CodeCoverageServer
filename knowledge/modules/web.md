@@ -23,3 +23,7 @@ The Cycle report shell reads the latest MR presentation through a same-origin Cy
 Cycles without a successful report can render a verified `diff_only` snapshot with `report: null`. The page labels absent packages separately from pending/failed Build analysis, leaves coverage percentage/report time empty, and never claims Build evidence. Summary refresh and detail binding tolerate the later transition to a first formal report.
 
 Mutable Build metadata is rendered on every successful summary refresh independently of presentation identity. First package registration can change `build_count` without changing the diff snapshot; it updates the no-package/no-report wording without clearing selected files or invalidating pending details.
+
+The current MR shows Marked Unreachable as a badge within uncovered rows. MR and file totals include the same marked subset, and the uncovered filter keeps those rows. The Cycle response supplies operation permission and row eligibility. After a write, the page refreshes the presentation and reloads the latest requested file when it still belongs to that view, including a file chosen while the write was pending.
+
+The Cycle Uncovered card displays the MR-wide partial coverage count alongside the Marked Unreachable count. Both are subsets of its uncovered total.

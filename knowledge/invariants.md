@@ -7,6 +7,7 @@ These rules are ordinary-task stop conditions. A change that needs to violate on
 - Cycle ID and `base_sha` are immutable; `head_sha` may advance under the existing API.
 - A Build is immutable after registration, including Git snapshot, `coverage_binary`, manifest, UUIDs, hashes, sizes, and actual artifact set.
 - A Run remains tied to the Cycle/Build that created it. Optional indexed aggregation keeps one object/one Run in the existing table; its canonical metadata fingerprint binds the complete sorted source declaration. Provenance never creates source rows, proves source/content equivalence or authorizes deleting another Run. A complete unknown-Build Run may remain `pending_build` and later be promoted.
+- MR line marks are Cycle-owned. Fixed, ordered observations advance their confirmed Git locations. A confirmed edit/deletion ends a record permanently. The Cycle projection only adds a marked subset to uncovered rows and binds writes to the issued evidence and observation revision.
 - Idempotent replay succeeds only for the same stable identity and content; conflicting content is rejected.
 - Uploads use staging, size/SHA validation, fsync, and atomic publication before success.
 - Existing SQLite schema, triggers, meanings, and runtime paths are not silently migrated or reinterpreted.

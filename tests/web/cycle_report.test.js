@@ -434,3 +434,28 @@ test('a completed mark reloads the newer file selection against the refreshed pr
   assert.equal(p.el('detail').children[0].children[3].textContent, 'refreshed file B');
   assert.match(p.el('file-list').children[1].className, /active/);
 });
+
+test('partial rows stay in the uncovered filter without a mark button', async () => {
+  const p = page();
+  await p.tick();
+  const report = snapshot();
+  report.can_manage_mr_line_marks = true;
+  const file = report.projection.files[0];
+  file.uncovered = 2;
+  await p.reply(report);
+  const loading = p.run(`loadFile('${file.file_id}')`);
+  await p.reply({ ...detail(report), lines: [
+    { new_line_number: 1, state: 'covered', source_text: 'tested()' },
+    { new_line_number: 2, state: 'uncovered', partially_covered: true, source_text: 'partlyTested()' },
+    { new_line_number: 3, state: 'uncovered', can_mark_unreachable: true, source_text: 'miss()' },
+  ] });
+  await loading;
+  p.el('only-uncovered').checked = true;
+  p.el('only-uncovered').handlers.change();
+  const rows = p.el('detail').children;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].children[1].textContent, '部分覆盖');
+  assert.equal(rows[0].children[4], undefined);
+  assert.equal(rows[1].children[1].textContent, 'Uncovered');
+  assert.equal(rows[1].children[4].textContent, '标记为不可达');
+});

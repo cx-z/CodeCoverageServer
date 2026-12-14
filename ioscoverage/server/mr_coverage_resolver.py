@@ -6,11 +6,13 @@ import json
 import threading
 import time
 import copy
+import logging
+import sqlite3
 from concurrent.futures import Future
 from contextlib import nullcontext
 from collections import OrderedDict
 
-from ioscoverage.analysis.mr_presentation import MergeRequestPresentation, exclude_snapshot_non_executable, LOCAL_ERRORS
+from ioscoverage.analysis.mr_presentation import MergeRequestPresentation, LOCAL_ERRORS
 from typing import Dict, Mapping, Optional
 
 from ioscoverage.integrations.gitlab_mr import (
@@ -23,6 +25,7 @@ from ioscoverage.integrations.gitlab_mr import (
 from ioscoverage.server.mr_mark_presentation import apply_mark_action, attach_marks
 from ioscoverage.storage.analysis_state import AnalysisStateStore, AnalysisStateStoreError
 from ioscoverage.storage.coverage_store import CoverageStore, CoverageStoreError
+from ioscoverage.storage.mr_line_state import MRLineState
 from ioscoverage.storage.reports import CoverageReportError, CoverageReportStore
 
 
@@ -224,7 +227,8 @@ class MergeRequestCoverageResolver:
             overlay = attach_marks(base, marks, version, head)
             return {**overlay, "mark_identity": {"version": version, "revision": revision, "evidence": base_id,
                                                   "evidence_input": base_input,
-                                                  "discovery": discovery_id}}
+                                                  "discovery": discovery_id,
+                                                  "line_state_references": base.get("_line_state_references")}}
 
         return self._cached_presentation(key, (*scope, "cycle_web"), create_overlay, derived=True)
 
@@ -246,9 +250,15 @@ class MergeRequestCoverageResolver:
             expected = snapshot["mark_identity"]
             discovery = self._mark_discovery_id(
                 self.report_store.discover_mr_evidence_references(cycle_id, view["report"]))
+            try:
+                line_state = self._line_state(cycle["project"], cycle_id, view["report"])
+            except (OSError, ValueError) as error:
+                raise CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试") from error
+            references = list(line_state.references) if line_state is not None else None
             with self._presentation_lock:
                 latest = self._presentation_inputs.get(expected["evidence_input"])
-            if discovery != expected["discovery"] or latest is None or latest[0] != expected["evidence"]:
+            if (discovery != expected["discovery"] or references != expected["line_state_references"]
+                    or latest is None or latest[0] != expected["evidence"]):
                 raise CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试")
 
         # Mark issuance reads the annotation revision under the same Cycle lock.
@@ -328,7 +338,6 @@ class MergeRequestCoverageResolver:
                       **copy.deepcopy(snapshot["details"][file_id])}
             for line in detail["lines"]:
                 line.pop("_mark_evidence", None)
-                line.pop("_partial_hit", None)
             if extension and not snapshot["strict_match"]:
                 detail["file"].update(measurable=0, changed_line_coverage_percent=None)
             return detail
@@ -390,46 +399,61 @@ class MergeRequestCoverageResolver:
             independent = self.report_store.get_mr_evidence_references(cycle_id, report, discovered=discovery)
         else:
             independent = self.report_store.get_mr_evidence_references(cycle_id, report)
-        key = self._mr_projection_input(
-            scope, cycle_id, page_diff, reference, report, independent, cycle_marks=cycle_marks)
+        android = report.get("coverage_engine") == "jacoco"
+        discovery_failed = False
+        try:
+            line_state = self._line_state(scope[0], cycle_id, report)
+        except (OSError, ValueError):
+            line_state, discovery_failed = None, True
+        # A failed directory read must never share the successfully empty input.
+        initial_references = line_state.references if line_state is not None else None
+        key = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, initial_references)
 
         def create_snapshot():
             """Computes a request-confined projection outside cache locks."""
 
-            android = report.get('coverage_engine') == 'jacoco'
-            # Confined to this Future owner's create_snapshot, inside its cold
-            # slot. Only immutable graph-proof keys survive between consumers;
-            # success, failure, retries and other input keys never retain them.
+            # Proof keys are confined to this Future owner and cold slot.
             validation = dict(validated_graphs=set()) if android else {}
-            strict = page_diff == reference["build_diff"] and (android or not independent)
-            if strict and not android:
-                snapshot = self.report_store.get_mr_report_snapshot(cycle_id, report)
-                if snapshot["files"]:
-                    repository = self.gitlab_client.project_registry.repository(normalized.project.project)
-                    snapshot = exclude_snapshot_non_executable(
-                        snapshot, lambda path: repository.source(page_diff["head_sha"], path),
-                        mark_evidence=cycle_marks)
-            else:
-                definition = normalized.project
-                repository = self.gitlab_client.project_registry.repository(definition.project)
-                presentation = MergeRequestPresentation(repository, definition, self.coverage_store)
-                residency = dict(android_coordinates=presentation.android_raw_coordinates(
-                    cycle_id, page_diff, dict.fromkeys(item['build_id'] for item in independent))) if android else {}
-                evidence = self.report_store.get_mr_evidence(cycle_id, report, independent, **validation, **residency)
+            matching_refs = page_diff == reference["build_diff"]
+            definition = normalized.project
+            repository = self.gitlab_client.project_registry.repository(definition.project)
+            presentation = MergeRequestPresentation(repository, definition, self.coverage_store, line_state)
+            residency = dict(android_coordinates=presentation.android_raw_coordinates(
+                cycle_id, page_diff, dict.fromkeys(item['build_id'] for item in independent))) if android else {}
+            evidence = self.report_store.get_mr_evidence(cycle_id, report, independent, **validation, **residency)
+            # Keep report-reader errors on their original fallback boundary.
+            published = self.report_store.get_mr_report_snapshot(cycle_id, report, **validation)
+            try:
+                projection_options = {"exact_formal": True} if matching_refs and not android else {}
+                snapshot = presentation.project(cycle_id, page_diff, evidence,
+                    {"build_id": report["current_build_id"], **published}, **projection_options)
+            except LOCAL_ERRORS as error:
+                raise CoverageReportError("mr_data_unavailable", "Current MR Git data is unavailable") from error
+            if any(item.get('selection_retryable') for item in evidence):
+                snapshot = {**snapshot, 'retryable': True, '_selection_retryable': True}
+            if discovery_failed:
+                logging.getLogger(__name__).warning("mr_line_state_discovery_failed")
+                snapshot = {**snapshot, "retryable": True}
+            strict = (matching_refs and (android or not independent)
+                      and all(snapshot['summary'].get(field) == published['summary'].get(field)
+                              for field in SUMMARY_FIELDS)
+                      and self._same_line_states(snapshot, published))
+            published_references = ()
+            if line_state is not None:
                 try:
-                    published = self.report_store.get_mr_report_snapshot(cycle_id, report, **validation)
-                    snapshot = presentation.project(
-                        cycle_id, page_diff, evidence, {"build_id": report["current_build_id"],
-                            **published})
-                    if any(item.get('selection_retryable') for item in evidence):
-                        snapshot = {**snapshot,'retryable':True}
-                except LOCAL_ERRORS as error:
-                    raise CoverageReportError("mr_data_unavailable", "Current MR Git data is unavailable") from error
-            if android and strict:
-                # Equal Git refs do not imply equal formal/compiler and historical-line semantics.
-                strict = (all(snapshot['summary'].get(field) == report['summary'].get(field) for field in SUMMARY_FIELDS)
-                          and self._same_line_states(snapshot,published))
+                    published_references = line_state.publish(
+                        database_path=getattr(self.coverage_store, "database_path", None))
+                except (OSError, ValueError, sqlite3.Error):
+                    logging.getLogger(__name__).warning("mr_line_state_publication_failed")
+                    snapshot = {**snapshot, "retryable": True}
             snapshot = {**snapshot, "cycle_id": cycle_id, "generation": report["generation"], "strict_match": strict}
+            if line_state is not None:
+                references = tuple(sorted(set(initial_references) | set(published_references)))
+                snapshot["_line_state_references"] = list(references)
+                if published_references:
+                    # Only alias the exact revision this snapshot incorporated.
+                    alias = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, references)
+                    return snapshot, alias
             return snapshot
 
         presentation_id, snapshot = self._cached_presentation(key, scope, create_snapshot)
@@ -446,17 +470,21 @@ class MergeRequestCoverageResolver:
             "analysis_failed" if analysis_status == "failed" else "ready")
         return result
 
-    @staticmethod
-    def _mr_projection_input(scope, cycle_id, diff, reference, report, independent, *, cycle_marks):
-        """Keys cold projection on the formal result and selected independent inputs."""
+    def _line_state(self, project, cycle_id, report):
+        """Opens compact state only for a verified report and registered Cycle."""
+        analysis_root = getattr(self.report_store, "analysis_root", None)
+        if analysis_root is not None and report is not None:
+            engine = "jacoco" if report.get("coverage_engine") == "jacoco" else "llvm"
+            return MRLineState(analysis_root, project, cycle_id, engine)
+        return None
 
-        identity = {"version": "mr-lines/22", "scope": scope, "cycle_id": cycle_id, "diff": diff,
+    @staticmethod
+    def _mr_projection_input(scope, cycle_id, diff, report, independent, retained):
+        """Binds the formal result, independent inputs and compact line-state revision."""
+        identity = {"version": "mr-lines/25", "scope": scope, "cycle_id": cycle_id, "diff": diff,
                     "generation": report["generation"], "build_id": report["current_build_id"],
                     "orchestration": report["orchestration_input_sha256"], "inputs": report["cycle_input_set_sha256"],
-                    "independent_evidence": independent}
-        # Only strict native Cycle projections read source for annotation evidence.
-        if cycle_marks and diff == reference["build_diff"] and report.get("coverage_engine") != "jacoco" and not independent:
-            identity["mark_evidence"] = True
+                    "independent_evidence": independent, "retained": retained}
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
     @staticmethod
@@ -502,6 +530,9 @@ class MergeRequestCoverageResolver:
         try:
             with self._projection_slots:
                 snapshot = create_snapshot()
+                alias = None
+                if isinstance(snapshot, tuple):
+                    snapshot, alias = snapshot
                 if derived:
                     # The overlay key already binds a content-hashed base snapshot
                     # and the durable revision. Share untouched immutable rows.
@@ -509,12 +540,14 @@ class MergeRequestCoverageResolver:
                 else:
                     encoded = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
                     snapshot = json.loads(encoded)
-                    issued_id = hashlib.sha256((input_key + ":" + encoded).encode()).hexdigest()
+                    issued_id = hashlib.sha256(((alias or input_key) + ":" + encoded).encode()).hexdigest()
             with self._presentation_lock:
                 cache.setdefault(issued_id, (scope, snapshot))
                 if not derived:
                     retry_at = time.monotonic() + 15 if snapshot.get("retryable") else None
                     self._presentation_inputs[input_key] = (issued_id, retry_at)
+                    if alias is not None and alias not in self._projection_pending:
+                        self._presentation_inputs.setdefault(alias, (issued_id, retry_at))
                 while len(cache) > 8:
                     removed_id, _ = cache.popitem(last=False)
                     if not derived:

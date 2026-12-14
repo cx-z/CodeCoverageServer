@@ -3,6 +3,7 @@
 import hashlib
 import copy
 from collections import Counter
+import json
 from pathlib import PurePosixPath
 
 from ioscoverage.analysis.diff.git_diff_parser import GitDiffParseError
@@ -19,10 +20,50 @@ from ioscoverage.analysis.mapping.file_classification import is_non_instrumented
 from ioscoverage.analysis.mapping.source_non_executable import non_executable_lines, supports_non_executable_classification
 from ioscoverage.analysis.mapping.jvm_source_non_executable import JVM_SUFFIXES
 from ioscoverage.integrations.git_repository import GitRepositoryError
+from ioscoverage.storage.mr_line_state import source_digest
 
 LOCAL_ERRORS = (CoverageStoreError, GitRepositoryError, GitDiffParseError, SourceRegionMappingError, CoverageExportError,
                 UnicodeError, ValueError, KeyError, TypeError, IndexError)
 STATES = ("covered", "uncovered", "not_measurable", "unknown")
+
+
+def confirmed_fact(option):
+    """Only verified outcomes can be reused independently of a compiler export."""
+    if option["state"] == "covered":
+        return "covered"
+    if option.get("partial_hit"):
+        return "partial"
+    if option.get("measured") or option.get("mark_measured"):
+        return "measured"
+    if option.get("retain_exclusion"):
+        return "excluded"
+    return None
+
+
+def decide_line(options, exclusion=None):
+    """A failed historical match has no vote on a verified current coordinate."""
+    if exclusion:
+        return dict(state="not_measurable", reason=exclusion)
+    hit = max((option for option in options if option["state"] == "covered"),
+              key=lambda option: option.get("coverage_source") == "current_build", default=None)
+    if hit is not None:
+        return hit
+    facts = {confirmed_fact(option) for option in options}
+    if "partial" in facts:
+        return dict(state="uncovered", partially_covered=True, reason="no_applicable_complete_hit")
+    if "measured" in facts:
+        return dict(state="uncovered", _mark_evidence=True, reason="no_applicable_complete_hit")
+    gray = next((option for option in options if option["state"] == "not_measurable"), None)
+    if gray is not None:
+        return dict(state="not_measurable", reason=gray.get("reason") or "unchanged_compiler_classification")
+    return dict(state="uncovered", reason="no_applicable_complete_hit")
+
+
+def android_scope(build):
+    fields = ("variant", "application_id", "process_scope", "scope_policy", "jacoco_version")
+    manifest = build["manifest"]
+    return source_digest(json.dumps([manifest[field] for field in fields], separators=(",", ":")))
+
 
 
 def counts(lines, *, coverage_available):
@@ -83,7 +124,7 @@ def exclude_snapshot_non_executable(snapshot, source_loader, *, mark_evidence=Fa
                 if 0 < number <= len(source_lines) and source_lines[number - 1] == line.get("source_text"):
                     measured, hit = observed_line_evidence(line)
                     if hit:
-                        line["_partial_hit"] = True
+                        line["partially_covered"] = True
                     elif measured:
                         line["_mark_evidence"] = True
         if file_changed:
@@ -102,10 +143,12 @@ def exclude_snapshot_non_executable(snapshot, source_loader, *, mark_evidence=Fa
 class MergeRequestPresentation:
     """Owns one request's fixed Git sources, line maps and per-Build LLVM evidence."""
 
-    def __init__(self, repository, definition, coverage_store):
+    def __init__(self, repository, definition, coverage_store, line_state=None):
         """Uses only the registry-selected repository and existing immutable store."""
 
         self.repository, self.definition, self.coverage_store = repository, definition, coverage_store
+        self.line_state = line_state
+        self._fixed_diffs = {}
 
     def android_raw_coordinates(self, cycle_id, diff, build_ids):
         """Bound raw residency by full fixed-Git mappings, before loading any raw.
@@ -116,6 +159,7 @@ class MergeRequestPresentation:
         """
 
         coordinates = {}
+        self._fixed_diffs.clear()
         self.retryable, self.rename_checks = False, {}
         if not build_ids:
             return coordinates
@@ -147,16 +191,30 @@ class MergeRequestPresentation:
                 continue
         return coordinates
 
-    def project(self, cycle_id, diff, evidence, published=None):
+    def project(self, cycle_id, diff, evidence, published=None, *, exact_formal=False):
         """Maps each independent Build directly to current code, never via the last MR."""
 
-        coverage_available = bool(evidence) or published is not None
+        coverage_available = bool(evidence) or published is not None or self.line_state is not None
         self.repository.validate_build_snapshot(diff["head_sha"], diff["start_sha"], diff["base_sha"])
+        self._fixed_diffs.clear()
         self.retryable = False
         self.rename_checks = {}
         current_diff = self._diff(diff["base_sha"], diff["head_sha"])
         prepared = []
         current_bindings = {}
+        selected = None
+        scope = ""
+        binding_required = False
+        if published is not None and getattr(self.definition, "platform", None) == "android":
+            try:
+                selected = self.coverage_store.get_build(published["build_id"])
+                if selected["cycle_id"] != cycle_id:
+                    raise ValueError("Android report belongs to another Cycle")
+                scope = android_scope(selected)
+                binding_required = "source_bindings" in published and selected["git_sha"] == diff["head_sha"]
+            except LOCAL_ERRORS:
+                selected = None
+                self.retryable = True
         if published is not None:
             # Formal ownership survives an unavailable independent completion.
             current_bindings = published.get('source_bindings')
@@ -168,20 +226,20 @@ class MergeRequestPresentation:
                 build = self.coverage_store.get_build(item["build_id"])
                 if build["cycle_id"] != cycle_id or build["artifact_state"] != "ready":
                     raise ValueError("evidence ownership")
+                current_build = (published is not None and build["id"] == published["build_id"]
+                                 and build["git_sha"] == diff["head_sha"])
                 inputs = item.get("inputs", {})
                 if (item.get('payload') or {}).get('coverage_engine') == 'jacoco' and self.definition.platform == 'android':
                     if inputs.get('cycle_id') != cycle_id or inputs.get('build_id') != build['id'] or inputs.get('manifest_sha256') != build['manifest_sha256']:
                         raise ValueError('Android evidence identity differs')
-                    if published is not None:
-                        selected = self.coverage_store.get_build(published['build_id'])
-                        a, b = build['manifest'], selected['manifest']
-                        if any(a[k] != b[k] for k in ('variant','application_id','process_scope','scope_policy','jacoco_version')):
-                            continue
+                    build_scope = android_scope(build) if selected is not None or self.line_state is not None else ""
+                    if published is not None and (selected is None or build_scope != scope):
+                        continue
                     prepared.append(dict(build=build,item=item,android=item['payload']['lines'],
                         compiled_exclusions=item['payload'].get('compiled_exclusions',{}),
                         source_bindings=item['payload'].get('source_bindings',{}),current_bindings=current_bindings,
-                        binding_required=published is not None and 'source_bindings' in published and selected['git_sha'] == diff['head_sha'],
-                        current_build=published is not None and published['build_id'] == build['id'] and build['git_sha'] == diff['head_sha'],
+                        binding_required=binding_required, scope=build_scope,
+                        current_build=current_build,
                         source=lambda path,sha=build['git_sha']:self.repository.source(sha,path),
                         target_sha=diff['head_sha'],diff=self._diff(build['git_sha'],diff['head_sha'])))
                     continue
@@ -198,6 +256,7 @@ class MergeRequestPresentation:
                 coverage = normalize_coverage_export(item["payload"], self.repository.path, paths, source,
                     self.definition.compiler_repository_names or (self.repository.path.name,))
                 prepared.append({"build": build, "item": item, "coverage": coverage, "source": source,
+                                 "current_build": current_build,
                                  "target_sha": diff["head_sha"], "diff": self._diff(sha, diff["head_sha"])})
             except LOCAL_ERRORS:
                 self.retryable = True
@@ -211,7 +270,8 @@ class MergeRequestPresentation:
                     "evidence_identity": published.get('evidence_identity'),
                     "compiled_exclusions": published.get('compiled_exclusions',{}),
                     "source_bindings": published.get('source_bindings',{}),
-                    "current_bindings": current_bindings,
+                    "current_bindings": current_bindings, "binding_required": binding_required, "scope": scope,
+                    "exact_formal": exact_formal,
                     "published": {detail["file"]["repo_relative_path"]: {
                         line["new_line_number"]: line for line in detail["lines"]}
                         for detail in published["details"].values()},
@@ -219,6 +279,7 @@ class MergeRequestPresentation:
             except LOCAL_ERRORS:
                 self.retryable = True
                 prepared.append(None)
+        retained = self._retained_entries(diff["head_sha"], scope, current_bindings, binding_required)
         files, details = [], {}
         for changed in current_diff:
             if changed.new_path is None or changed.binary or not changed.changed_new_lines:
@@ -230,38 +291,23 @@ class MergeRequestPresentation:
                 current_lines = current.splitlines()
                 non_instrumented = is_non_instrumented_file(path)
                 excluded = non_executable_lines(path, current)
-                decisions = [] if non_instrumented else [self._file_evidence(path, current, entry) for entry in prepared]
+                decisions = [] if non_instrumented else [
+                    self._file_evidence(path, current, entry) for entry in (*prepared, *retained)]
                 for number in changed.changed_new_lines:
                     if not 0 < number <= len(current_lines):
-                        raise ValueError("current range")
-                    options = [self._line_evidence(number, decision) for decision in decisions]
-                    hit = next((value for value in options if value["state"] == "covered"), None)
-                    if non_instrumented:
-                        decision = {"state": "not_measurable", "reason": "non_instrumented_file_type"}
-                    elif number in excluded and not (PurePosixPath(path).suffix in JVM_SUFFIXES and
-                            any(value.get('measured') or value['state'] == 'covered' for value in options)):
-                        decision = {"state": "not_measurable", "reason": excluded[number]}
-                    elif hit is not None:
-                        decision = hit
-                    elif any(value.get('compiled_non_measurable') for value in options) and not any(value.get('measured') for value in options):
-                        value = next(value for value in options if value.get('compiled_non_measurable'))
-                        decision = dict(state='not_measurable',reason=value['reason'])
-                    elif any(value.get('current_measured') for value in options):
-                        # A failed historical source cannot erase verified current instructions.
-                        decision = {'state': 'uncovered', 'reason': 'no_applicable_complete_hit'}
-                    elif any(value["state"] == "unknown" for value in options):
-                        decision = {"state": "unknown", "reason": "mapping_or_evidence_unavailable"}
-                    elif any(value.get("measured") for value in options):
-                        decision = {"state": "uncovered", "reason": "no_applicable_complete_hit"}
-                    elif any(value["state"] == "not_measurable" for value in options):
-                        decision = {"state": "not_measurable", "reason": "unchanged_compiler_classification"}
-                    else:
-                        decision = {"state": "uncovered", "reason": "no_applicable_complete_hit"}
-                    if decision["state"] == "uncovered":
-                        if any(value.get("partial_hit") for value in options):
-                            decision["_partial_hit"] = True
-                        elif any(value.get("measured") or value.get("mark_measured") for value in options):
-                            decision["_mark_evidence"] = True
+                        self.retryable = True
+                        lines.append(dict(new_line_number=number, state="unknown", coverage_source="none",
+                                          regions=[], reason="current_line_out_of_range"))
+                        continue
+                    options = [self._line_evidence(number, mapped) for mapped in decisions]
+                    exclusion = "non_instrumented_file_type" if non_instrumented else excluded.get(number)
+                    if (exclusion and PurePosixPath(path).suffix in JVM_SUFFIXES and
+                            any(confirmed_fact(option) in ("covered", "partial", "measured") for option in options)):
+                        exclusion = None
+                    decision = decide_line(options, exclusion)
+                    if self.line_state is not None and not exclusion:
+                        for mapped, option in zip(decisions, options):
+                            self._record_fact(number, mapped, option)
                     lines.append({"new_line_number": number, "source_text": current_lines[number - 1],
                                   "regions": [], "coverage_source": "none", **decision})
             except LOCAL_ERRORS:
@@ -275,12 +321,51 @@ class MergeRequestPresentation:
             details[file_id] = {"file": descriptor, "lines": lines}
         all_lines = [line for detail in details.values() for line in detail["lines"]]
         return {"files": files, "summary": counts(all_lines, coverage_available=coverage_available),
-                "details": details, "retryable": self.retryable}
+                "details": details, "retryable": self.retryable or bool(self.line_state and self.line_state.retryable)}
+
+    def _retained_entries(self, target_sha, scope, current_bindings, binding_required):
+        """Prepares each source anchor once and reuses the ordinary Git mapper."""
+        entries = {}
+        if self.line_state is None:
+            return []
+        for anchor, rows in self.line_state.load().items():
+            sha, path, digest, fact_scope, root, module = anchor
+            if fact_scope != scope:
+                continue
+            try:
+                if sha not in entries:
+                    entries[sha] = dict(build={"git_sha": sha}, target_sha=target_sha, diff=self._diff(sha, target_sha),
+                                        retained={}, current_bindings=current_bindings, binding_required=binding_required)
+                entries[sha]["retained"].setdefault(path, []).append((digest, root, module, rows))
+            except LOCAL_ERRORS:
+                self.retryable = True
+        for sha, entry in entries.items():
+            entry["source"] = lambda path, sha=sha: self.repository.source(sha, path)
+        return list(entries.values())
+
+    def _record_fact(self, number, mapped, option):
+        fact = confirmed_fact(option)
+        if not fact or mapped is None or "retained" in mapped:
+            return
+        historical = mapped["mapping"].get(number)
+        if historical is None:
+            return
+        path = mapped["path"]
+        binding = mapped.get("source_bindings", {}).get(path)
+        scope = mapped.get("scope", "")
+        if self.line_state.identity["engine"] == "jacoco" and (not scope or not binding):
+            return
+        owner = (binding["source_root_id"], binding["module_id"]) if binding else ("", "")
+        anchor = (mapped["build"]["git_sha"], path, mapped["digest"], scope, *owner)
+        self.line_state.record(anchor, historical, fact)
 
     def _diff(self, old_sha, new_sha):
-        """Parses only the registry repository's deterministic fixed-object diff."""
+        """Share each fixed-object diff across raw, formal and retained evidence."""
 
-        return fixed_diff(self.repository, old_sha, new_sha)
+        key = old_sha, new_sha
+        if key not in self._fixed_diffs:
+            self._fixed_diffs[key] = fixed_diff(self.repository, old_sha, new_sha)
+        return self._fixed_diffs[key]
 
     def _file_evidence(self, path, current, entry):
         """Resolves only a Git unchanged path or one-to-one rename; never searches text."""
@@ -298,11 +383,35 @@ class MergeRequestPresentation:
                     entry["target_sha"], self.rename_checks):
                 return None
             historical_path = change.old_path if change else path
+            if "retained" in entry and historical_path not in entry["retained"]:
+                return None
             old = entry["source"](historical_path)
             mapping = build_file_line_mapping(path, old, current, change)
             valid, ambiguous = verified_line_mapping(old, current, mapping.current_to_historical_lines)
-            return {**entry, "path": historical_path, "current_path": path, "exact_source": old == current,
-                    "old": old.splitlines(), "mapping": valid, "ambiguous": ambiguous}
+            mapped = {**entry, "path": historical_path, "current_path": path, "exact_source": old == current,
+                      "old": old.splitlines(), "mapping": valid, "ambiguous": ambiguous}
+            if self.line_state is not None:
+                mapped["digest"] = source_digest(old)
+            if "retained" in entry:
+                expected = entry["current_bindings"].get(path)
+                rows = {}
+                for digest, root, module, facts in entry["retained"][historical_path]:
+                    if digest != mapped["digest"]:
+                        self.retryable = True
+                        continue
+                    if ((expected is None and entry["binding_required"]) or
+                            (expected is not None and expected != dict(source_root_id=root, module_id=module))):
+                        continue
+                    for number, fact in facts:
+                        if fact == "excluded" and root and (entry["build"]["git_sha"] != entry["target_sha"]
+                                or expected is None):
+                            continue
+                        if number > len(mapped["old"]):
+                            self.retryable = True
+                            continue
+                        rows.setdefault(number, set()).add(fact)
+                mapped["retained_rows"] = rows
+            return mapped
         except LOCAL_ERRORS:
             self.retryable = True
             return None
@@ -315,20 +424,29 @@ class MergeRequestPresentation:
         if entry.get("new") or number not in entry["mapping"]:
             return {"state": "uncovered"}
         path = entry["path"]
+        if "retained_rows" in entry:
+            facts = entry["retained_rows"].get(entry["mapping"][number], ())
+            if "covered" in facts:
+                return dict(state="covered", coverage_source="historical_inheritance")
+            if "partial" in facts or "measured" in facts:
+                return dict(state="uncovered", partial_hit="partial" in facts, measured="measured" in facts)
+            if "excluded" in facts:
+                return dict(state="not_measurable")
+            return dict(state="uncovered")
         if 'android' in entry:
             expected = entry.get('current_bindings',{}).get(entry.get('current_path',path))
             actual = entry.get('source_bindings',{}).get(path)
             if (expected is None and entry.get('binding_required')) or (expected is not None and actual != expected):
                 return {'state':'unknown'}
             line = entry['android'].get((path,entry['mapping'][number]))
-            if line is None:
+            if line is None or line['covered'] + line['missed'] == 0:
                 reason = entry.get('compiled_exclusions',{}).get((path,entry['mapping'][number]))
                 if reason and entry.get('current_build') and entry.get('exact_source') and expected is not None and actual == expected:
-                    return dict(state='not_measurable',reason=reason,compiled_non_measurable=True)
+                    return dict(state='not_measurable', reason=reason, retain_exclusion=True)
                 return {'state':'unknown'}
             if line['covered'] <= 0 or line['missed'] != 0 or line['state'] != 'covered':
                 return {'state':'uncovered','measured':True,
-                        'current_measured':entry.get('current_build',False), 'partial_hit': line['covered'] > 0}
+                        'partial_hit': line['covered'] > 0}
             return dict(state='covered',coverage_source='current_build' if entry.get('current_build') else 'historical_inheritance',evidence=dict(
                 build_id=entry['build']['id'],git_sha=entry['build']['git_sha'],
                 input_set_sha256=entry['item']['input_set_sha256'],export_sha256=entry['item']['export_sha256'],
@@ -343,19 +461,28 @@ class MergeRequestPresentation:
             if (reason and entry['build']['git_sha'] == entry['target_sha'] and entry.get('exact_source')
                     and binding is not None and binding == entry.get('current_bindings',{}).get(entry.get('current_path',path))
                     and raw.get('covered',0) + raw.get('missed',0) == 0):
-                return dict(state='not_measurable',reason=reason,compiled_non_measurable=True)
+                return dict(state='not_measurable', reason=reason, retain_exclusion=True)
+            if line and line.get("source_text") != entry["old"][entry["mapping"][number] - 1]:
+                self.retryable = True
+                return {"state": "unknown"}
             if line and line.get('coverage_engine') == 'jacoco':
+                expected = entry.get("current_bindings", {}).get(entry["current_path"])
+                if (expected is None and entry.get("binding_required")) or (expected is not None and binding != expected):
+                    return {"state": "unknown"}
                 raw = line.get('instruction_evidence') or {}
                 if line['state'] == 'covered' and raw.get('covered',0) > 0 and raw.get('missed') == 0 and entry.get('evidence_identity'):
                     return dict(state='covered',coverage_source='historical_inheritance',evidence=dict(
                         build_id=entry['build']['id'],git_sha=entry['build']['git_sha'],
                         **entry['evidence_identity']))
                 measured, partial_hit = observed_line_evidence(line)
-                return {'state':'uncovered','measured':measured,
-                        'current_measured':measured and entry['build']['git_sha'] == entry['target_sha'],
-                        'partial_hit': partial_hit}
+                return {'state':'uncovered','measured':measured,'partial_hit':partial_hit}
             if line and line["state"] == "covered" and line["regions"] and all(region["covered"] for region in line["regions"]):
-                return {"state": "covered", "coverage_source": line["coverage_source"], "regions": line["regions"]}
+                source = line["coverage_source"]
+                if source == "current_build" and entry["build"]["git_sha"] != entry["target_sha"]:
+                    source = "historical_inheritance"
+                return {"state": "covered", "coverage_source": source, "regions": line["regions"]}
+            if line and entry["exact_formal"] and line["state"] == "not_measurable":
+                return dict(state="not_measurable", reason=line.get("reason"), retain_exclusion=True)
             if line and line["state"] == "uncovered":
                 measured, partial_hit = observed_line_evidence(line)
                 return {"state": "uncovered", "mark_measured": measured, "partial_hit": partial_hit}
@@ -368,10 +495,13 @@ class MergeRequestPresentation:
         if error:
             return {"state": "unknown"}
         if not related:
-            return {"state": "not_measurable"}
+            # The validated LLVM export and unchanged Build coordinate already
+            # prove this line had no instrumentation, including whole files.
+            return {"state": "not_measurable", "retain_exclusion": True}
         if not all(region.count > 0 for region in related):
             return {"state": "uncovered", "measured": True, "partial_hit": any(region.count > 0 for region in related)}
-        return {"state": "covered", "coverage_source": "historical_inheritance",
+        source = "current_build" if entry.get("current_build") else "historical_inheritance"
+        return {"state": "covered", "coverage_source": source,
                 "evidence": {"build_id": entry["build"]["id"], "git_sha": entry["build"]["git_sha"],
                              "input_set_sha256": entry["item"]["input_set_sha256"],
                              "export_sha256": entry["item"]["export_sha256"],

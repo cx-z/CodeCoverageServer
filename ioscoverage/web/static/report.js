@@ -228,7 +228,8 @@
         const number = document.createElement('div'); number.className = 'line-number'; number.textContent = line.new_line_number;
         const state = document.createElement('span');
         state.className = `badge badge-${line.marked_unreachable ? 'marked-unreachable' : line.state}`;
-        state.textContent = line.marked_unreachable ? '不可达（人工）' : stateLabel(line.state);
+        state.textContent = line.marked_unreachable ? '不可达（人工）'
+          : line.partially_covered ? '部分覆盖' : stateLabel(line.state);
         if (line.marked_unreachable) state.title = 'Marked Unreachable';
         const source = document.createElement('span'); source.className = 'badge source-badge'; source.textContent = sourceLabel(line.coverage_source || (line.instruction_evidence?.historical_evidence ? 'historical_inheritance' : line.state === 'covered' ? 'current_build' : 'none'), line.state);
         if (line.evidence) source.title = `来源 Build ${line.evidence.build_id} · ${line.evidence.git_sha || ''}`;

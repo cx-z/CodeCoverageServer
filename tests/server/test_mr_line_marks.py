@@ -19,12 +19,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ioscoverage.analysis.mr_presentation import counts, exclude_snapshot_non_executable
+from ioscoverage.analysis.mr_presentation import counts
 from ioscoverage.integrations.git_repository import GitRepositoryError
 from ioscoverage.runtime import RuntimePaths
 from ioscoverage.storage.build_evidence import BuildEvidenceStore
 from ioscoverage.storage.coverage_store import CoverageStore
-from ioscoverage.storage.reports import CoverageReportError
+from ioscoverage.storage.reports import CoverageReportError, CoverageReportStore
 from ioscoverage.server.bootstrap import create_server
 from ioscoverage.server.mr_mark_observer import RECOVERY_BATCH_SIZE
 from ioscoverage.server.repository_sync import RepositorySyncService
@@ -35,6 +35,7 @@ from tests.server.test_automatic_analysis import (
 )
 from tests.server import test_gitlab_coverage_resolver as gitlab_fixtures
 from tests.server import test_multi_user_auth as http_fixtures
+from tests.web.test_report_ui import ReportFixture
 
 
 class MRLineMarksHTTPTests(unittest.TestCase):
@@ -82,7 +83,7 @@ class MRLineMarksHTTPTests(unittest.TestCase):
         ]
         self.rows[1].update(regions=[dict(count=1, covered=True), dict(count=0, covered=False)])
         self.rows[2].update(state="not_measurable", regions=[])
-        self.rows[3].update(state="unknown", regions=[])
+        self.rows[3].update(regions=[])
         self.rows[4].update(state="covered", regions=[dict(count=1, covered=True)])
         self.rows[5].update(regions=[])
         self.file_id = hashlib.sha256(self.path.encode()).hexdigest()
@@ -319,6 +320,151 @@ class MRLineMarksHTTPTests(unittest.TestCase):
         self.assertTrue(line["can_mark_unreachable"])
         self.assertNotEqual(self.write(self.action(restored, path=renamed, line=2))["annotation_id"], mark)
 
+    def test_compact_facts_keep_marks_and_partial_after_http_restart(self):
+        self.report_store.analysis_root = self.runtime.analysis_dir
+        candidate = self.make_export(hit=1, partial=True)
+        regions = candidate["payload"]["data"][0]["functions"][0]["regions"]
+        regions[0][2:] = [2, 8, 1, 0, 0, 0]
+        regions.append([3, 1, 3, 8, 0, 0, 0, 0])
+        self.evidence = [candidate]
+        self.strict["details"][self.file_id]["lines"][0]["regions"] = []
+        head = self.git.commit({"Other.swift": "other()\n"})
+        self.show("121", head)
+        view = self.view()
+        before = self.detail(view)["lines"]
+        self.assertTrue(before[0]["partially_covered"])
+        self.assertNotIn("can_mark_unreachable", before[0])
+        self.assertEqual(before[1]["state"], "covered")
+        markable = next(row for row in before if row.get("can_mark_unreachable"))
+        mark = self.write(self.action(view, line=markable["new_line_number"]))["annotation_id"]
+        self.assertTrue(list((self.runtime.analysis_dir / "mr-line-state" / self.cycle_id).glob("*.json")))
+        self.evidence.clear()
+        self.stop_server()
+        self.start_server()
+        restored = self.view()
+        rows = self.detail(restored)["lines"]
+        self.assertTrue(rows[0]["partially_covered"])
+        self.assertEqual(rows[1]["state"], "covered")
+        row = next(row for row in rows if row["new_line_number"] == markable["new_line_number"])
+        self.assertEqual(row["marked_unreachable"], mark)
+        self.assertEqual(restored["projection"]["summary"]["covered"], view["projection"]["summary"]["covered"])
+        self.assertEqual(restored["projection"]["summary"]["uncovered"], view["projection"]["summary"]["uncovered"])
+
+    def test_compact_discovery_recovers_without_changing_mr_or_report(self):
+        self.report_store.analysis_root = self.runtime.analysis_dir
+        directory = self.runtime.analysis_dir / "mr-line-state" / self.cycle_id
+        with patch("ioscoverage.storage.mr_line_state.MRLineState.discover",
+                   side_effect=OSError("temporarily unavailable")), self.assertLogs(
+                       "ioscoverage.server.mr_coverage_resolver", "WARNING") as logs:
+            degraded = self.view()
+        self.assertIn("mr_line_state_discovery_failed", logs.output[0])
+        self.assertFalse(list(directory.glob("*.json")))
+        recovered = self.view()
+        self.assertNotEqual(recovered["presentation_id"], degraded["presentation_id"])
+        self.assertEqual(recovered["page_version"], degraded["page_version"])
+        self.assertEqual(recovered["report"], degraded["report"])
+        self.assertTrue(list(directory.glob("*.json")))
+        self.assertEqual(self.view()["presentation_id"], recovered["presentation_id"])
+        self.assertEqual(self.detail(degraded)["lines"], self.detail(recovered)["lines"])
+
+    def test_exact_llvm_incorporated_hit_survives_candidate_isolation_and_restart(self):
+        """Use real completions, resolver, HTTP and restored Git source in one runtime."""
+        original = self.git.original
+        edited = original.replace("execute_11()", "changed_11()")
+        head = self.git.commit({self.path: edited})
+        historical = self.make_export(hit=1)
+        current = self.git.make_evidence(head, edited)
+        for export, hit in ((historical, 1), (current, 0)):
+            export["payload"]["data"][0]["functions"][0]["regions"] = [
+                [11, 1, 12, 13, hit, 0, 0, 0], [13, 1, 13, 13, 0, 0, 0, 0]]
+        self.show("121", head)
+        fixture = ReportFixture(self.cycle_id, current["build_id"], analysis_root=self.runtime.analysis_dir)
+        self.addCleanup(fixture.close)
+        fixture.path = self.path
+        lines = [fixture._line(n, "uncovered" if n >= 11 else "not_measurable", source,
+                               None, regions=n >= 11)
+                 for n, source in enumerate(edited.splitlines(), 1)]
+        summary = json.loads((fixture.cycle_directory / "summary.json").read_bytes())
+        counts_for_file = counts(lines, coverage_available=True)
+        summary["lines"].update(counts_for_file, deleted_excluded=0, covered_with_inherited_evidence=0)
+        summary["changed_line_coverage_percent"] = 0
+        summary["per_file"] = [dict(counts_for_file, repo_relative_path=self.path,
+                                    git_status="M", deleted_excluded=0)]
+        fixture._write_json(fixture.cycle_directory / "summary.json", summary)
+        fixture._write_json(fixture.cycle_directory / "cumulative-line-coverage.json", {"lines": lines})
+        fixture._refresh_cycle_completion()
+        results_path = fixture.orchestration_directory / "results.json"
+        results = json.loads(results_path.read_bytes())
+        formal = results["cycle_coverage_result"]
+        formal.update(completion=fixture._identity(fixture.cycle_directory / "complete.json"),
+                      summary=fixture._identity(fixture.cycle_directory / "summary.json"))
+        for number, export in enumerate((historical, current), 1):
+            build_id = export["build_id"]
+            input_id = str(number) * 64
+            directory = self.runtime.analysis_dir / "single-build" / build_id / input_id
+            directory.mkdir(parents=True)
+            fixture._write_json(directory / "inputs.json", dict(export["inputs"], input_set_sha256=input_id))
+            fixture._write_json(directory / "llvm-cov-export.json", export["payload"])
+            fixture._write_json(directory / "summary.json", dict(cycle_id=self.cycle_id, build_id=build_id))
+            completion = directory / "completion.json"
+            fixture._write_json(completion, dict(status="complete", input_set_sha256=input_id,
+                outputs=fixture._directory_identity(directory, completion.name)))
+            results["single_build_results"].append(dict(build_id=build_id, input_set_sha256=input_id,
+                output_directory=str(directory), completion=fixture._identity(completion),
+                summary=fixture._identity(directory / "summary.json")))
+        fixture._write_json(results_path, results)
+        fixture._refresh_orchestration_completion()
+        state = self.server.config.analysis_state_store
+        state.request_analysis(self.cycle_id, "manual_retry")
+        claim = state.claim(self.cycle_id)
+        state.complete_success(self.cycle_id, claim, {
+            "orchestration_input_sha256": fixture.orchestration_sha,
+            "cycle_input_set_sha256": fixture.cycle_sha,
+            "current_build_id": fixture.build_id,
+            "output_directory": str(fixture.orchestration_directory),
+            "summary": summary,
+        })
+        self.report_store = CoverageReportStore(self.runtime.analysis_dir, state)
+        self.configure_reports()
+
+        before = self.view()
+        self.assertFalse(before["projection"]["strict_match"])
+        self.assertEqual(self.report_store.discover_mr_evidence_references(self.cycle_id, before["report"]), [])
+        self.assertTrue(self.resolver.resolve(self.gitlab.merge_request.web_url)["can_annotate"])
+        formal_before = self.report_store.get_file(self.cycle_id, self.file_id)
+        self.assertEqual(formal_before["lines"][11]["state"], "uncovered")
+        self.assertEqual(self.detail(before)["lines"][11]["state"], "covered")
+        extension = self.resolver.resolve_presentation(self.gitlab.merge_request.web_url, "121")
+        self.assertFalse(extension["projection"]["strict_match"])
+        extension_file = self.resolver.resolve_presentation(self.gitlab.merge_request.web_url, "121",
+            extension["presentation_id"], self.file_id)
+        self.assertEqual(extension_file["lines"][11]["state"], "covered")
+        self.assertEqual(self.write(self.action(before, line=12), 400)["error"], "line_not_markable")
+        self.assertTrue(self.detail(before)["lines"][12]["can_mark_unreachable"])
+
+        candidate = Path(results["single_build_results"][0]["output_directory"])
+        isolated = self.runtime.root / "isolated-llvm-result"
+        candidate.rename(isolated)
+        try:
+            self.stop_server()
+            self.start_server()
+            restarted = self.view()
+            self.assertEqual(restarted["projection"]["summary"], before["projection"]["summary"])
+            self.assertEqual(self.detail(restarted)["lines"][11]["state"], "covered")
+            self.assertTrue(self.detail(restarted)["lines"][12]["can_mark_unreachable"])
+            changed_again = self.git.commit({self.path: edited.replace("execute_12()", "changed_12()")})
+            self.show("122", changed_again)
+            self.assertEqual(self.detail(self.view())["lines"][11]["state"], "uncovered")
+            restored_head = self.git.commit({self.path: original})
+            self.show("123", restored_head)
+            restored = self.detail(self.view())["lines"]
+            self.assertEqual([row["state"] for row in restored[10:13]],
+                             ["uncovered", "covered", "uncovered"])
+            self.assertTrue(restored[12]["can_mark_unreachable"])
+            self.assertEqual(self.report_store.get_file(self.cycle_id, self.file_id), formal_before)
+        finally:
+            isolated.rename(candidate)
+
     def test_unavailable_observed_transition_is_retried_before_restored_head(self):
         mark = self.write(self.action(self.view()))["annotation_id"]
         edited = self.git.commit({self.path: self.git.original.replace("execute_01()", "changed_01()")})
@@ -550,11 +696,9 @@ store.publish(cycle, build, staged, database_path=db)
         self.assertEqual(references.references(self.cycle_id)[0]["input_set_sha256"], "c" * 64)
         self.assertEqual(self.write(self.action(view, line=7), 409)["error"], "presentation_expired")
 
-    def test_mark_revisions_keep_the_base_warm_and_extension_has_no_mark_source_scan(self):
+    def test_mark_revisions_keep_the_shared_base_warm(self):
         load = self.report_store.get_mr_report_snapshot
-        with patch.object(self.report_store, "get_mr_report_snapshot", wraps=load) as load_base, patch(
-                "ioscoverage.server.mr_coverage_resolver.exclude_snapshot_non_executable",
-                wraps=exclude_snapshot_non_executable) as classify:
+        with patch.object(self.report_store, "get_mr_report_snapshot", wraps=load) as load_base:
             view = self.view()
             for _ in range(5):
                 mark = self.write(self.action(view))["annotation_id"]
@@ -563,8 +707,7 @@ store.publish(cycle, build, staged, database_path=db)
                 view = self.view()
             self.assertEqual(load_base.call_count, 1)
             self.resolver.resolve_presentation(self.gitlab.merge_request.web_url, self.version)
-            self.assertEqual(load_base.call_count, 2)
-            self.assertEqual([call.kwargs["mark_evidence"] for call in classify.call_args_list], [True, False])
+            self.assertEqual(load_base.call_count, 1)
 
     def test_worker_bounds_historical_fetches_and_priority_repair_skips_mark_intake(self):
         self.write(self.action(self.view()))

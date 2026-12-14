@@ -137,7 +137,7 @@ class MRPresentationTests(unittest.TestCase):
         self.assertIsNone(empty['changed_line_coverage_percent'])
 
     def test_P06_copy_and_duplicate_ambiguity(self):
-        """Copied files remain red, indistinguishable repetitions become unknown."""
+        """Copied files remain red, indistinguishable repetitions stay uncovered."""
         sha = self.commit({'Copy.swift': self.original, 'File.swift': self.original + 'execute_08()\n'})
         states, _ = self.project(sha)
         self.assertTrue(all(value == 'uncovered' for value in states['Copy.swift'].values()))
@@ -145,7 +145,7 @@ class MRPresentationTests(unittest.TestCase):
         repeated = self.commit({'File.swift': 'same()\nsame()\n'})
         evidence = [self.make_evidence(repeated, 'same()\nsame()\n')]
         sha = self.commit({'File.swift': 'same()\nsame()\nsame()\n'})
-        self.assertTrue(all(value == 'unknown' for value in self.project(sha, evidence)[0]['File.swift'].values()))
+        self.assertTrue(all(value == 'uncovered' for value in self.project(sha, evidence)[0]['File.swift'].values()))
 
     def test_P07_rename_with_one_modified_line(self):
         """Uses a one-to-one rename without inheriting the edited line."""
@@ -225,7 +225,7 @@ class MRPresentationTests(unittest.TestCase):
         broken = [dict(build_id=self.evidence[0]['build_id'])]
         states, result = self.project(sha, broken)
         self.assertEqual(states['Guide.md'][1], 'not_measurable')
-        self.assertEqual(states['Other.swift'][1], 'unknown')
+        self.assertEqual(states['Other.swift'][1], 'uncovered')
         self.assertTrue(result['retryable'])
 
     def test_unrecognized_file_types_still_require_coverage_evidence(self):
@@ -257,7 +257,7 @@ class MRPresentationTests(unittest.TestCase):
         sha = self.commit({'File.swift': self.original.replace('execute_13()', 'changed_13()')})
         published = {'build_id': partial['build_id'], 'details': {'file': {
             'file': {'repo_relative_path': 'File.swift'}, 'lines': [
-                {'new_line_number': 8, 'state': 'covered', 'coverage_source': 'mixed',
+                {'new_line_number': 8, 'source_text': 'execute_08()', 'state': 'covered', 'coverage_source': 'mixed',
                  'regions': [{'covered': True, 'source': {'kind': 'historical_inheritance'}}]}]}}}
         result = self.projector.project(self.cycle, dict(base_sha=self.base,start_sha=self.base,head_sha=sha),
                                         [partial], published)
@@ -314,7 +314,7 @@ class MRPresentationTests(unittest.TestCase):
         with patch('ioscoverage.analysis.mapping.mr_lines.MAX_ALIGNMENT_CELLS', 3_000_000):
             exact_states, exact_result = self.project(current, evidence)
         self.assertEqual(exact_result['summary']['covered'], 0)
-        self.assertEqual(exact_result['summary']['unknown'], 1500)
+        self.assertEqual(exact_result['summary']['uncovered'], 1500)
         self.assertEqual(states, exact_states)
         self.assertEqual(result['summary'], exact_result['summary'])
 
@@ -327,7 +327,7 @@ class MRPresentationTests(unittest.TestCase):
         self.assertEqual(states['Renamed.swift'][8],'uncovered')
         self.assertEqual(states['Renamed.swift'][9],'covered')
 
-    def test_review_competing_rename_source_stays_unknown(self):
+    def test_review_competing_rename_source_stays_uncovered(self):
         """An indistinguishable removed source still cannot lend guessed green."""
         a = self.commit({'Twin.swift':self.original})
         evidence = [self.make_evidence(a,self.original)]
@@ -335,7 +335,7 @@ class MRPresentationTests(unittest.TestCase):
         (self.root/'Twin.swift').unlink()
         current = self.commit({})
         states, _ = self.project(current,evidence)
-        self.assertTrue(all(state=='unknown' for state in states['Renamed.swift'].values()))
+        self.assertTrue(all(state=='uncovered' for state in states['Renamed.swift'].values()))
 
     def test_comment_only_changes_are_unmeasurable_with_or_without_build_evidence(self):
         """New/edited line and block comments never enter the MR coverage denominator."""

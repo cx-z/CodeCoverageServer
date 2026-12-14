@@ -26,12 +26,12 @@ from server import ProbeConfig, ProbeHTTPServer
 class ReportFixture:
     """Publishes one minimal completion-protected cumulative report in a temp root."""
 
-    def __init__(self, cycle_id=None, build_id=None):
+    def __init__(self, cycle_id=None, build_id=None, *, analysis_root=None):
         """Creates immutable result directories and one latest-success state row."""
 
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
-        self.analysis = self.root / "analysis"
+        self.analysis = analysis_root if analysis_root is not None else self.root / "analysis"
         self.database = self.root / "coverage.sqlite3"
         self.cycle_id = cycle_id or str(uuid.uuid4())
         self.build_id = build_id or str(uuid.uuid4())

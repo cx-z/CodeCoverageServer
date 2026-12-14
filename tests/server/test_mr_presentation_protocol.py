@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from unittest.mock import patch
-from ioscoverage.analysis.mr_presentation import counts
+from ioscoverage.analysis.mr_presentation import MergeRequestPresentation, counts
 from ioscoverage.integrations.gitlab_mr import GitLabMRClient
 from ioscoverage.storage.reports import CoverageReportError
 from tests.server import test_gitlab_coverage_resolver as resolver_fixtures
@@ -40,6 +40,19 @@ class PresentationProtocolTests(unittest.TestCase):
         self.f.report_store.report['files'] = []
         self.f.coverage.get_cycle = lambda cycle: {**self.f.coverage.cycle, 'mr_url': MR_URL}
         self.f.gitlab.fetch_latest_version = lambda url: {'id': '123', 'diff': dict(self.page_diff)}
+        real_project = MergeRequestPresentation.project
+
+        def project(projector, cycle_id, diff, evidence, published=None, **options):
+            # Identity/cache tests use synthetic SHAs. Fixed-Git tests replace
+            # the empty repository and exercise the real projector.
+            if projector.repository.path == (self.f.root / 'ExampleApp').resolve():
+                return {key: value for key, value in published.items() if key != 'build_id'}
+            return real_project(projector, cycle_id, diff, evidence, published, **options)
+
+        projector = patch.object(MergeRequestPresentation, 'project', project)
+        projector.start()
+        self.addCleanup(projector.stop)
+
 
     def tearDown(self):
         """Removes temporary fixture state."""
@@ -269,6 +282,7 @@ class PresentationProtocolTests(unittest.TestCase):
         self.f.coverage.build.update(git_sha=latest, merge_base_sha=mapping.base,
                                     target_sha_at_build=mapping.base)
         lines = [{'new_line_number': n, 'state': 'covered' if n != 2 else 'uncovered',
+                  'source_text': ('execute_01()', '/// documentation', 'execute_03()')[n - 1],
                   'coverage_source': 'current_build', 'regions': [{'covered': n != 2}]}
                  for n in range(1, 4)]
         summary = counts(lines, coverage_available=True)
@@ -279,21 +293,74 @@ class PresentationProtocolTests(unittest.TestCase):
         before = json.dumps(self.f.report_store.report, sort_keys=True)
         cycle = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)
         extension = self.f.resolver.resolve_presentation(MR_URL, '123')
-        self.assertTrue(cycle['projection']['strict_match'])
-        self.assertEqual(cycle, extension)
+        self.assertFalse(cycle['projection']['strict_match'])
+        self.assertEqual(cycle['presentation_id'], extension['presentation_id'])
         self.assertEqual(cycle['projection']['summary']['measurable'], 2)
         self.assertEqual(cycle['projection']['summary']['uncovered'], 0)
         self.assertEqual(cycle['projection']['summary']['not_measurable'], 1)
         self.assertEqual(cycle['projection']['summary']['changed_line_coverage_percent'], 100)
+        file_id = cycle['projection']['files'][0]['file_id']
         for read in (lambda: self.f.resolver.resolve_cycle_presentation(
-                         self.f.cycle_id, '123', cycle['presentation_id'], self.file_id),
+                         self.f.cycle_id, '123', cycle['presentation_id'], file_id),
                      lambda: self.f.resolver.resolve_presentation(
-                         MR_URL, '123', extension['presentation_id'], self.file_id)):
+                         MR_URL, '123', extension['presentation_id'], file_id)):
             detail = read()
-            self.assertEqual(detail['file'], cycle['projection']['files'][0])
+            self.assertEqual(detail['file']['not_measurable'], 1)
             self.assertEqual(detail['lines'][1]['state'], 'not_measurable')
         self.assertEqual(before, json.dumps(self.f.report_store.report, sort_keys=True))
         self.assertEqual(self.snapshot['summary']['measurable'], 3)
+
+    def test_exact_llvm_prefers_current_build_source_over_older_complete_hit(self):
+        mapping = mapping_fixtures.MRPresentationTests()
+        mapping.setUp()
+        self.addCleanup(mapping.tearDown)
+        mapping.cycle = self.f.cycle_id
+        source = "execute_01()\nexecute_02()\n"
+        older_head = mapping.commit({"File.swift": source})
+        head = mapping.commit({})
+        older = mapping.make_evidence(older_head, source)
+        same_commit = mapping.make_evidence(head, source)
+        current = mapping.make_evidence(head, source, misses=(2,))
+        selected = mapping.builds[current["build_id"]]
+        # Preserve the published Build UUID used by the resolver fixture.
+        selected["id"] = current["build_id"] = current["inputs"]["build_id"] = self.f.build_id
+        mapping.builds[self.f.build_id] = selected
+        self.f.coverage.get_build = mapping.builds.__getitem__
+        self.f.gitlab.project_registry = resolver_fixtures.project_registry(
+            mapping.root, host="git.example.com", project_path="mobile/example-app")
+        self.page_diff.update(base_sha=mapping.base, start_sha=mapping.base, head_sha=head)
+        self.f.gitlab.merge_request = replace(self.f.gitlab.merge_request, **self.page_diff)
+
+        rows = [
+            dict(new_line_number=number, source_text=source_line, state="covered",
+                 coverage_source=origin, regions=[dict(covered=True)])
+            for number, (source_line, origin) in enumerate(
+                zip(source.splitlines(), ("current_build", "historical_inheritance")), 1)
+        ]
+        summary = counts(rows, coverage_available=True)
+        descriptor = dict(file_id=self.file_id, repo_relative_path="File.swift", **summary)
+        self.snapshot = dict(files=[descriptor], summary=summary,
+                             details={self.file_id: dict(file=descriptor, lines=rows)})
+        self.f.report_store.report["summary"] = summary
+        self.f.report_store.get_mr_evidence = lambda *args: [older, same_commit, current]
+
+        cycle = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)
+        extension = self.f.resolver.resolve_presentation(MR_URL, "123")
+        self.assertTrue(cycle["projection"]["strict_match"])
+        self.assertTrue(extension["projection"]["strict_match"])
+        file_id = cycle["projection"]["files"][0]["file_id"]
+        cycle_file = self.f.resolver.resolve_cycle_presentation(
+            self.f.cycle_id, "123", cycle["presentation_id"], file_id)
+        extension_file = self.f.resolver.resolve_presentation(
+            MR_URL, "123", extension["presentation_id"], file_id)
+        self.assertEqual(cycle_file["lines"], extension_file["lines"])
+        direct, inherited = cycle_file["lines"]
+        self.assertEqual((direct["state"], direct["coverage_source"]), ("covered", "current_build"))
+        self.assertEqual((direct["evidence"]["build_id"], direct["evidence"]["git_sha"]),
+                         (self.f.build_id, head))
+        self.assertEqual((inherited["state"], inherited["coverage_source"]),
+                         ("covered", "historical_inheritance"))
+        self.assertEqual(inherited["evidence"]["build_id"], older["build_id"])
 
     def test_cycle_without_builds_exposes_verified_diff_without_creating_report(self):
         """Real fixed Git serves unbuilt source while formal/extension report gates stay intact."""
@@ -410,6 +477,43 @@ class PresentationProtocolTests(unittest.TestCase):
         healthy['details'][self.file_id]['lines'][0]['state']='unknown'
         detail=self.f.resolver.resolve_presentation(MR_URL,'123',first['presentation_id'],self.file_id)
         self.assertEqual(detail['lines'][0]['state'],'covered')
+
+    def test_publication_alias_does_not_preempt_concurrent_owner(self):
+        resolver = self.f.resolver
+        scope = ("ExampleApp", "42", "123")
+        initial_key, published_key = "before-publication", "after-publication"
+        publication_visible, allow_finish = threading.Event(), threading.Event()
+        fresh_started, fresh_ready = threading.Event(), threading.Event()
+
+        def previous():
+            publication_visible.set()
+            if not allow_finish.wait(4):
+                raise RuntimeError("publication completion timed out")
+            return self._cache_snapshot(True), published_key
+
+        def fresh():
+            fresh_started.set()
+            if not fresh_ready.wait(4):
+                raise RuntimeError("fresh owner timed out")
+            return self._cache_snapshot()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            older = executor.submit(resolver._cached_presentation, initial_key, scope, previous)
+            try:
+                self.assertTrue(publication_visible.wait(4))
+                later = executor.submit(resolver._cached_presentation, published_key, scope, fresh)
+                self.assertTrue(fresh_started.wait(4))
+                allow_finish.set()
+                old_id, _ = older.result(4)
+                with resolver._presentation_lock:
+                    self.assertNotIn(published_key, resolver._presentation_inputs)
+            finally:
+                allow_finish.set()
+                fresh_ready.set()
+            new_id, recovered = later.result(4)
+        self.assertNotEqual(new_id, old_id)
+        self.assertEqual(recovered["summary"]["covered"], 12)
+        self.assertEqual(resolver._presentation_snapshot(old_id)[1]["summary"]["unknown"], 13)
 
     def test_review_transient_degradation_recovers_without_rebinding_old_id(self):
         """Retries temporary unknowns while old issued details remain byte-consistent."""

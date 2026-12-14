@@ -197,7 +197,7 @@ class CoverageReportStore:
         directory = self.orchestration_root / cycle_id / orchestration_sha
         self._validate_result_directory(directory, "complete.json", "orchestration_input_sha256", orchestration_sha)
         references = self._load_json(directory / "results.json").get("single_build_results")
-        if not isinstance(references, list) or not references:
+        if not isinstance(references, list):
             raise CoverageReportError("report_result_invalid", "Report evidence references are invalid")
         evidence = []
         seen = set()

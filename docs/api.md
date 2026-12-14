@@ -521,13 +521,13 @@ GET /api/v1/cycles/<cycle_id>/report/files/<file_id>
 
 同一个只读 resolver POST 支持显式 `schema_version: 2`，请求摘要时必须恰好包含 `schema_version`、`mr_url`、`page_version`。`page_version` 是页面激活 latest diff 链接中的十进制 `diff_id` 字符串（1～19 位），不是客户端提供的 SHA。服务端只读查询注册项目 MR 的 `versions?per_page=1`，验证该 ID 及其 base/start/head 与当前 MR 一致。旧页面或历史 diff 不可套用最新结果。
 
-响应保留下面 schema-1 文档中的 `mr/cycle/analysis/report` 来源信息，但 `schema_version` 为 2，另有 `page_version`、`presentation_id` 和 `projection`。`report` 始终描述正式构建报告；实际 MR 数量与文件列表来自 `projection: {strict_match, summary, files}`。无报告时两项新结果为 null；版本不符返回 `page_version_unverified`、`can_annotate:false`、空投影。必要 Git 数据失败返回有界错误，不伪造全红。单文件或部分证据异常降级为对应未知，其他完整命中仍可用。
+响应保留下面 schema-1 文档中的 `mr/cycle/analysis/report` 来源信息，但 `schema_version` 为 2，另有 `page_version`、`presentation_id` 和 `projection`。`report` 始终描述正式构建报告；实际 MR 数量与文件列表来自 `projection: {strict_match, summary, files}`。无报告时两项新结果为 null；版本不符返回 `page_version_unverified`、`can_annotate:false`、空投影。必要 Git 数据失败返回有界错误，不伪造全红。当前源码或行位置无法确认时，该行显示 Unknown。历史映射或证据异常只影响对应来源。已确认的当前待测行缺少适用的完整或部分命中时按 Uncovered 计入分母。
 
-`strict_match:true` 表示直接使用正式报告结果与百分比；三 SHA 相同但有尚未纳入正式报告的独立证据时，也会返回 `strict_match:false` 的 MR 投影。为兼容已有 schema-2 扩展，非严格匹配的 POST 响应只提供 `changed_new_side/covered/uncovered/not_measurable/unknown` 分类数量，摘要与文件描述均保持 `measurable:0`、`changed_line_coverage_percent:null`，文件详情的 `file` 与摘要一致。旧报告百分比不得作为 MR 百分比展示。Cycle GET 入口的百分比规则见下文。
+`strict_match:true` 表示三 SHA 匹配且投影的行分类与正式报告一致。正式报告已纳入的历史 Build 证据、适用的独立证据和保留状态都会参与同一份投影，分类发生变化时返回 `strict_match:false`。为兼容已有 schema-2 扩展，非严格匹配的 POST 响应只提供 `changed_new_side/covered/uncovered/not_measurable/unknown` 分类数量，摘要与文件描述均保持 `measurable:0`、`changed_line_coverage_percent:null`，文件详情的 `file` 与摘要一致。旧报告百分比不得作为 MR 百分比展示。Cycle GET 入口的百分比规则见下文。
 
-详情请求在同一摘要请求的三个字段外增加 `presentation_id` 和 `file_id`，两者均为服务端签发的 64 位小写十六进制身份。详情响应为 `{schema_version:2, presentation_id, page_version, cycle_id, mr_iid, generation, file, lines}`。行含 `new_line_number/state/coverage_source/regions`，绿色可附 `evidence:{build_id,git_sha,input_set_sha256,export_sha256,reported_at?}`（可用时提供来源分析的报告时间，独立证据不冒用旧正式报告时间）；红色统一未覆盖。同一逻辑输入只执行一份并发计算，签发的 presentation ID 同时绑定完整结果内容。瞬时数据故障在 15 秒后可重算，恢复后的不同内容使用新 ID，旧 ID 的摘要/详情保持一致。缓存最多保留八份不可变投影，失效返回 HTTP 409 `presentation_expired`，客户端须重新解析，不能退回旧行号。
+详情请求在同一摘要请求的三个字段外增加 `presentation_id` 和 `file_id`，两者均为服务端签发的 64 位小写十六进制身份。详情响应为 `{schema_version:2, presentation_id, page_version, cycle_id, mr_iid, generation, file, lines}`。行含 `new_line_number/state/coverage_source/regions`，绿色可附 `evidence:{build_id,git_sha,input_set_sha256,export_sha256,reported_at?}`（可用时提供来源分析的报告时间，独立证据不冒用旧正式报告时间）。未覆盖行可选带 `partially_covered: true`，界面显示「部分覆盖」，使用相同的未覆盖分母和筛选。仅由精简结论恢复时，绿行可仅带 `historical_inheritance` 来源类别。同一逻辑输入只执行一份并发计算，签发的 presentation ID 同时绑定完整结果内容。瞬时数据故障在 15 秒后可重算，恢复后的不同内容使用新 ID，旧 ID 的摘要/详情保持一致。缓存最多保留八份不可变投影，失效返回 HTTP 409 `presentation_expired`，客户端须重新解析，不能退回旧行号。
 
-身份包含目标完整三 SHA、页面版本、注册项目/MR/Cycle、正式报告 generation、Build、orchestration、input-set hash 和尚未纳入正式报告的独立 Build 证据引用。缺失或未测试当前 Build 时，后台仍可发布旧 Build 的成功独立分析引用；此时正式分析保持失败及旧成功报告，MR 可使用新引用更新适用行。客户端还须对照实际行 `data-position` 的三 SHA、路径和新侧行号；不能仅相信服务器最新版本或相同 generation。异步授权、详情缓存和渲染必须使用 presentation ID。
+身份包含目标完整三 SHA、页面版本、注册项目/MR/Cycle、正式报告 generation、Build、orchestration、input-set hash 、尚未纳入正式报告的独立 Build 证据引用以及精简行结论版本。缺失或未测试当前 Build 时，后台仍可发布旧 Build 的成功独立分析引用；此时正式分析保持失败及旧成功报告，MR 可使用新引用更新适用行。客户端还须对照实际行 `data-position` 的三 SHA、路径和新侧行号；不能仅相信服务器最新版本或相同 generation。异步授权、详情缓存和渲染必须使用 presentation ID。
 
 schema 2 直接验证收到的状态组合：不支持的 MR 状态、MR 不存在、无成功报告或版本无法确认时不能授权标注；`opened`、`closed`、`merged` 均支持只读查询，关闭或合并本身不会禁止标注，仍须满足成功报告与版本校验要求。pending/failed 元数据与状态必须一致，有有效证据时仍可标注并继续轮询。
 
@@ -554,7 +554,7 @@ GET /api/v1/cycles/<cycle_id>/mr-presentation?page_version=<id>&presentation_id=
 
 Cycle GET 入口在 MR 有效但尚无成功构建报告时，可返回 `status: "diff_only"`、`report: null`、`build_count`、`notice` 和已验证的不可变 `projection/presentation_id/page_version`。此时复用固定 Git 投影但不提供任何构建证据；已知不可插桩文件为 `not_measurable`，其他可读变更行无命中证据，覆盖率为 null。浏览器提示“尚无构建包”或“尚无成功构建报告”，文件详情仍携带签发的同一组身份。正式 `/report` 继续返回 `report_not_available`；扩展 POST 的 schema 1/2 仍要求成功报告，不受此 Cycle 页面能力扩展影响。
 
-Cycle 当前 MR 的 `projection.summary.partially_covered` 是整数，统计具有适用命中证据且仍为 `uncovered` 的行。网页在 Uncovered 卡片显示此子计数，覆盖率仍按 `covered / (covered + uncovered)` 计算。
+Cycle 当前 MR 的 `projection.summary.partially_covered` 是整数，统计具有适用命中证据且仍为 `uncovered` 的行。网页在 Uncovered 卡片显示此子计数，行详情显示「部分覆盖」，「只看未覆盖代码」包含该行。部分覆盖行没有新增人工不可达的资格。覆盖率仍按 `covered / (covered + uncovered)` 计算。
 
 ### 当前 MR 行的不可达（人工）标注
 

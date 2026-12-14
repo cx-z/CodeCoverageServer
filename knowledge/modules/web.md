@@ -26,4 +26,4 @@ Mutable Build metadata is rendered on every successful summary refresh independe
 
 The current MR shows Marked Unreachable as a badge within uncovered rows. MR and file totals include the same marked subset, and the uncovered filter keeps those rows. The Cycle response supplies operation permission and row eligibility. After a write, the page refreshes the presentation and reloads the latest requested file when it still belongs to that view, including a file chosen while the write was pending.
 
-The Cycle Uncovered card displays the MR-wide partial coverage count alongside the Marked Unreachable count. Both are subsets of its uncovered total.
+The Cycle Uncovered card displays the MR-wide partial coverage count alongside the Marked Unreachable count. Both are subsets of its uncovered total. The detail renders a row with `partially_covered: true` as 「部分覆盖」 and keeps it in the Uncovered filter.

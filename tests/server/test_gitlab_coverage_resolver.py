@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -426,18 +427,33 @@ class ResolverReadOnlyStorageTests(unittest.TestCase):
         fixture = ReportFixture()
         self.addCleanup(fixture.close)
         repository = fixture.root / "ExampleApp"
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
         subprocess.run(["git", "init", "-q", str(repository)], check=True)
+        git("config", "user.name", "Coverage Test")
+        git("config", "user.email", "coverage@example.test")
+        path = repository / fixture.path
+        path.parent.mkdir()
+        prefix = "".join(f"prefix_{line}()\n" for line in range(1, 10))
+        path.write_text(prefix)
+        git("add", ".")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        path.write_text(prefix + "return true\nreturn oldHit\nreturn false\n// comment\nbroken\n")
+        git("commit", "-qam", "current")
+        head = git("rev-parse", "HEAD")
         registry = project_registry(
             repository, host="git.example.com", project_path="mobile/example-app"
         )
         gitlab = FakeGitLabClient(registry)
-        gitlab.fetch_version_refs = lambda url, version: dict(
-            base_sha=BASE_SHA, start_sha=START_SHA, head_sha=HEAD_SHA
-        )
-        resolver = MergeRequestCoverageResolver(
-            gitlab, FakeCoverageStore(fixture.cycle_id, fixture.build_id),
-            fixture.state_store, fixture.store,
-        )
+        refs = dict(base_sha=base, start_sha=base, head_sha=head)
+        gitlab.merge_request = replace(gitlab.merge_request, **refs)
+        gitlab.fetch_version_refs = lambda url, version: dict(refs)
+        coverage = FakeCoverageStore(fixture.cycle_id, fixture.build_id)
+        coverage.build.update(git_sha=head, merge_base_sha=base, target_sha_at_build=base)
+        resolver = MergeRequestCoverageResolver(gitlab, coverage, fixture.state_store, fixture.store)
         previous = resolver.resolve(MR_URL)["report"]
         fixture.state_store.request_analysis(fixture.cycle_id, "manual_retry")
         fixture.state_store.claim(fixture.cycle_id)
@@ -451,12 +467,13 @@ class ResolverReadOnlyStorageTests(unittest.TestCase):
                 self.assertEqual(result["report"]["updated_at"], fixture.report_completed_at)
                 self.assertEqual(result["report"], previous)
                 if protocol == 2:
-                    self.assertTrue(result["projection"]["strict_match"])
+                    self.assertFalse(result["projection"]["strict_match"])
                     file_id = result["projection"]["files"][0]["file_id"]
                     detail = resolver.resolve_presentation(
                         MR_URL, "123", result["presentation_id"], file_id
                     )
-                    self.assertTrue(detail["lines"])
+                    self.assertEqual(detail["lines"][-1]["new_line_number"], 14)
+                    self.assertEqual(detail["lines"][-1]["state"], "uncovered")
 
     def _database_dump(self, path):
         """Returns a logical SQLite snapshot without exposing deployment data."""

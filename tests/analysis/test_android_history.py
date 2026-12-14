@@ -149,7 +149,7 @@ class AndroidHistoryTests(unittest.TestCase):
         baseline = self.f.projector.project(self.f.cycle,diff,[current],published)
         self.assertEqual((baseline['summary']['measurable'],baseline['summary']['covered'],
                           baseline['summary']['uncovered'],baseline['summary']['changed_line_coverage_percent']),
-                         (2,1,1,50.0))
+                         (4,1,3,25.0))
         for covered,missed in ((1,1),(0,2)):
             current['payload']['lines']['Model.java',3].update(covered=covered,missed=missed)
             for history in (old,unavailable):
@@ -183,7 +183,8 @@ class AndroidHistoryTests(unittest.TestCase):
         current,diff = self.java_evidence()
         published = dict(build_id=current['build_id'],details={'model':dict(
             file=dict(repo_relative_path='Model.java'),lines=[dict(coverage_engine='jacoco',
-                new_line_number=3,state='uncovered',instruction_evidence=dict(covered=1,missed=1))])})
+                new_line_number=3,state='uncovered',source_text=' static int b(boolean flag) { return flag ? 1 : 2; }',
+                instruction_evidence=dict(covered=1,missed=1))])})
         unavailable = dict(build_id=current['build_id'],payload=None,error='evidence_unavailable')
         result = self.f.projector.project(self.f.cycle,diff,[unavailable],published)
         rows = next(d['lines'] for d in result['details'].values()

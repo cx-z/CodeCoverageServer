@@ -139,4 +139,4 @@ class AndroidSourceClassificationTests(unittest.TestCase):
             self.assertEqual(projector._line_evidence(3,{**entry,field:value})['state'],'unknown')
         entry['android']['Model.kt',3] = dict(covered=1,missed=1,state='uncovered')
         self.assertEqual(projector._line_evidence(3,entry),
-                         dict(state='uncovered',measured=True,current_measured=True,partial_hit=True))
+                         dict(state='uncovered',measured=True,partial_hit=True))

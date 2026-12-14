@@ -20,7 +20,7 @@ def attach_marks(snapshot, marks, version, head_sha):
         lines = []
         count = 0
         for line in source_detail["lines"]:
-            if line.get("_partial_hit") and line["state"] == "uncovered":
+            if line.get("partially_covered") and line["state"] == "uncovered":
                 partial += 1
             elif current and line.get("_mark_evidence") and line["state"] == "uncovered":
                 annotation = active.get((source_file["repo_relative_path"], line["new_line_number"]))

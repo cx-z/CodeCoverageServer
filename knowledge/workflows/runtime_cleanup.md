@@ -189,3 +189,9 @@ The class-table policy `android-raw-classes/1` retains complete raw/fixed/curren
 The `android-raw-occurrences/1` policy retains the entire raw/fixed/current/history/recovery closure. Stateless candidate and keeper proof validates strict arrays plus the whole restored logical document, retaining policy/coordinate P2 rejection, stale-plan and post-isolation keeper/fixed checks. Online state grants no deletion authority. See [raw storage](../../docs/android_raw_storage.md).
 
 The Android [Build source projection](../../docs/android_build_source_projection.md) is a required formal output when the policy is present. Offline proof validates the complete projection and retains its exact current raw, shared fixed snapshots and historical completions. Failed attempts retain the same dependency closure.
+
+## MR line-state candidate verification
+
+The versioned facts under `analysis/mr-line-state` are independent of original evidence for the MR view. They carry fixed Git source anchors and are outside both cleaners' candidate namespaces. Existing LLVM independent pointers and retained Build baselines, and JaCoCo's formal, historical, recovery and exact-keeper closure, still protect their referenced results. The compact state alone cannot authorize deletion.
+
+Run the isolated acceptance in [MR evidence retirement](../../docs/mr_line_state.md) before treating a candidate as retired. Temporarily quarantine the exact candidate in a disposable runtime, restart the reader, compare the row decisions, summaries, measurement eligibility and source restoration, then restore it to audit dependencies through the engine's existing dry-run. Formal and analysis dependency protection still governs any subsequent apply.

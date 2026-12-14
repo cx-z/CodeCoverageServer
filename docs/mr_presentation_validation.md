@@ -20,7 +20,7 @@ The server protocol suite also runs produced MR summaries and file details throu
 | Product cases | Automated evidence |
 | --- | --- |
 | P01–P05 | Real temporary Git snapshots: partial edits inside one multi-line region, consecutive commits, insertion/deletion and restore; large repeated files with unique complete embeddings and bounded edit bands |
-| P06–P07 | Copy/new-file rejection, repeated-line ambiguity, large unique-line reversal through the final budget fallback compared with the full-alignment oracle; one-to-one rename with a partial edit plus unrelated added files; true competing rename sources remain unknown |
+| P06–P07 | Copy/new-file rejection, repeated-line ambiguity, large unique-line reversal through the final budget fallback compared with the full-alignment oracle; one-to-one rename with a partial edit plus unrelated added files; true competing rename sources leave verified target rows uncovered |
 | P08–P11 | Actual scheduler → immutable independent Build publication → storage → fixed-Git projection with missing/untested current Build, using a controlled LLVM output boundary; untested package supplies no evidence, old package cannot light changed code, full-line hit requirement, complete published mixed-source evidence retained |
 | P12 | Changed fixed diff range; independent head/base/start cache invalidation with generation unchanged |
 | P13 | Local source/export failure; other valid hits survive; DOM ambiguity affects only its own file |
@@ -29,11 +29,11 @@ The server protocol suite also runs produced MR summaries and file details throu
 | P16–P17 | Current projection file counts, filter counts, Cycle GET ratio, compatible category-only extension POST for mismatched MR, uniform red label |
 | P18 | Git path/hunk plus alignment ambiguity veto; actual row three-ref/path/line validation |
 | P19 | Viewport deferral, four-request limit, progressive async file insertion, batch yielding, mutation locality, repeated-update skipping and cancellation |
-| P20 | Original strict report projection, schema-1 stale gate, formal report storage/HTTP and cumulative analysis regression |
+| P20 | Strict transport equivalence, incorporated LLVM hit on an unchanged line inside an edited region, schema-1 stale gate and formal report storage/HTTP regression |
 
 Raw Run upload alone is not coverage evidence: the existing independent analysis must produce a valid successful result before new hits become available. The read-only MR resolver never triggers analysis. Old-package lifecycle tests run actual scheduler/orchestration/publication/storage with controlled LLVM exports. They verify new A Runs produce applicable evidence while current Build selection still fails, changed code stays red, formal success stays unchanged, and later formal incorporation restores the strict path. Actual production IPA upload and LLVM execution remain separate integration acceptance; these tests do not claim to replay production packages.
 
-When both full and banded alignment budgets are exceeded, the mapper authorizes no unproven inherited pairs. Common rows are conservatively unknown; definite novel rows remain uncovered. The large-reversal test uses real Git snapshots and compares the production fallback with a temporarily enlarged exact-proof budget on the same objects. Deterministic shuffled-row differential cases also force budget exhaustion and reject any positive absent from the exact oracle.
+When both full and banded alignment budgets are exceeded, the mapper authorizes no unproven inherited pairs. Verified current measurable rows remain uncovered unless another source proves an applicable hit. The large-reversal test uses real Git snapshots and compares the production fallback with a temporarily enlarged exact-proof budget on the same objects. Deterministic shuffled-row differential cases also force budget exhaustion and reject any positive absent from the exact oracle.
 
 ## Real GitLab acceptance
 

@@ -16,6 +16,7 @@ from typing import BinaryIO, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from ioscoverage.integrations.xcode_artifacts import ArtifactValidationError
 from ioscoverage.integrations.git_repository import GitRepositoryError
+from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.common import *
 from ioscoverage.storage.profile_format import payload_name, profile_extension
 from ioscoverage.storage.run_aggregation import validate_aggregation
@@ -108,15 +109,7 @@ class RunStoreMixin:
                     if len(header) < 16 or header[:8] != bytes.fromhex("ff6c70726f666981"):
                         raise CoverageStoreError("invalid_metadata", "indexed payload has no indexed profile header")
                 self._write_bytes(staging_dir / "upload.sha256", (declared_sha256 + "\n").encode("ascii"))
-                final_dir.parent.mkdir(parents=True, exist_ok=True)
-                recovered = False
-                if android:
-                    recovered = self._publish_android_input(staging_dir, final_dir)
-                else:
-                    if final_dir.exists():
-                        raise CoverageStoreError("storage_conflict", "Run storage path already exists without metadata")
-                    os.replace(str(staging_dir), str(final_dir))
-                    self._fsync_directory(final_dir.parent)
+                recovered = self._publish_input(staging_dir, final_dir)
                 try:
                     self._insert_run(normalized, metadata_sha256, metadata_bytes.decode("utf-8"), declared_sha256, actual_size)
                 except Exception:
@@ -182,9 +175,11 @@ class RunStoreMixin:
                     error_message,
                 ),
             )
-            if normalized.get("schema_version") == 2 and analyzable:
-                from ioscoverage.storage.analysis_state import AnalysisStateStore
-                AnalysisStateStore.request_in_transaction(connection, normalized["cycle_id"], "run_uploaded", normalized["run_id"], self._utc_now())
+            if analyzable:
+                AnalysisStateStore.request_in_transaction(
+                    connection, normalized["cycle_id"], "run_uploaded",
+                    normalized["run_id"], self._utc_now(),
+                )
     def _validate_run_metadata(self, metadata: Mapping[str, object]) -> Dict[str, object]:
         """Validates required Run identity while retaining allowed diagnostic metadata."""
 

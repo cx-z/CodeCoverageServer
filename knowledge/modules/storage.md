@@ -24,8 +24,8 @@ No HTTP status selection, browser rendering, LLVM/Git analysis, or GitLab networ
 - `database.py`: connection/transaction context; `schema.py`: schema v6, preserved legacy triggers, account/session/submission tables, and sequential transactional migrations.
 - `mr_line_marks.py`: Cycle-scoped mark audit rows, ordered pending observations, and per-Cycle revision checks. `schema_v6.py` adds the three annotation tables without rewriting existing rows. Git runs outside SQLite transactions. Writes and reconciliation commit only if the expected revision still matches.
 - `artifact_files.py`: staging, hashing, fsync, atomic paths; `validation.py` and `common.py`: stable field/error rules.
-- `analysis_state.py`: `AnalysisStateStore` generation state machine.
-- `build_evidence.py`: scheduler-owned atomic pointers to completed independent Build analysis, separate from formal Cycle success and from cleanup authorization.
+- `analysis_state.py`: `AnalysisStateStore` generation state machine. `CoverageStore` initializes it for every registry on the existing v6 database, and server bootstrap reuses that instance. For both platforms, Run insertion and Build registration with pending promotions request a generation in the same SQLite transaction as the input changes.
+- `build_evidence.py`: scheduler-owned atomic pointers to completed independent iOS Build analysis. Its pointer replacement and the Android independent completion-directory rename take the same SQLite writer lock that the mark transaction holds through its final check and commit. Report generation, evidence formats, and cleanup authorization retain their own contracts.
 - `reports.py`: `CoverageReportStore` safe latest-success projection.
   Physical output inventory excludes only the result-root completion record;
   nested files with the same name remain ordinary outputs requiring declaration,
@@ -69,7 +69,7 @@ persisted format or a relaxation of missing bound-dependency validation.
 
 `schema_v5.py` transactionally rebuilds platform-sensitive tables while preserving old fields, indexes and triggers; Android Mach-O fields are NULL. `project_platforms` pins historical project identity. Schema initialization migrates the database supplied to CoverageStore; tests must only supply isolated paths. `android_contract.py` owns schema 2 envelopes and pending identity matching; `android_bundle.py` owns bounded artifact/source/compiler/archive binding, using focused binary XML/class/DEX readers. `android_exec.py` checks execution framing without Java. Deep probe semantics use the installed same-Build T10 helper before formal publication. Old iOS canonical JSON is unchanged. Exact production archive fields and trusted-packaging limits: `docs/android_protocol.md`.
 
-Android P1 registration checks actual DEX Offline.getProbes ID/name/count arguments (including interface clinit); intrinsic AGP COPY exclusions remain explicitly indexed via android_agp_policy.py, not a module whitelist. ArtifactFileMixin resumes exact post-rename orphans only, preserving conflicts and re-fsyncing input. Android generation persistence shares the Build/Run SQLite transaction through AnalysisStateStore.request_in_transaction.
+Android P1 registration checks actual DEX Offline.getProbes ID/name/count arguments (including interface clinit); intrinsic AGP COPY exclusions remain explicitly indexed via android_agp_policy.py, not a module whitelist. The shared ArtifactFileMixin resumes exact post-rename Build and Run orphans for both platforms. It preserves conflicts and re-fsyncs matched files and directory ancestry before the database write.
 
 Android bundle indexes version 2 add generated-source/task snapshots, nested
 Gitlink parent identity, separate compiling/source modules, and exact SMAP source

@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
+from tests.helpers import success_document
+
 from ioscoverage.projects import ProjectRegistry, ProjectRegistryError
 from ioscoverage.storage.coverage_store import CoverageStore, CoverageStoreError
 from ioscoverage.storage.schema_v5 import migrate_v5
@@ -231,17 +233,67 @@ class AndroidP1Tests(unittest.TestCase):
         manifest = self.manifest()
         self.store.register_build(manifest, self.artifacts(manifest), 1000000)
         metadata = self.metadata()
-        with patch.object(AnalysisStateStore, "request_in_transaction", side_effect=sqlite3.OperationalError("interrupted")):
-            with self.assertRaises(sqlite3.OperationalError):
+        states = self.store.analysis_state_store
+        cycle = self.cycle["id"]
+        states.request_analysis(cycle, "manual_retry")
+        states.claim(cycle)
+        states.complete_success(cycle, 1, success_document())
+        previous = states.get_state(cycle)
+        enqueue = AnalysisStateStore.request_in_transaction
+
+        def interrupt(connection, *args):
+            enqueue(connection, *args)
+            self.assertEqual(connection.execute("SELECT requested_generation FROM cycle_analysis_states").fetchone()[0], 2)
+            raise sqlite3.OperationalError("interrupted before commit")
+
+        with patch.object(AnalysisStateStore, "request_in_transaction", side_effect=interrupt):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "interrupted before commit"):
                 self.upload(metadata)
         self.assertIsNone(self.store._find_run(metadata["run_id"]))
-        self.assertEqual(AnalysisStateStore(self.root / "db").get_state(self.cycle["id"])["requested_generation"], 0)
-        self.upload(metadata)
-        states = AnalysisStateStore(self.root / "db")
-        self.assertEqual(states.get_state(self.cycle["id"])["status"], "queued")
-        self.assertEqual(states.get_state(self.cycle["id"])["requested_generation"], 1)
-        self.upload(metadata)
-        self.assertEqual(states.get_state(self.cycle["id"])["requested_generation"], 1)
+        self.assertFalse(self.store._run_directory(cycle, metadata["run_id"]).exists())
+        self.assertEqual(states.get_state(cycle), previous)
+        self.assertFalse(self.upload(metadata)[1])
+        self.assertTrue(self.upload(metadata)[1])
+        result = states.get_state(cycle)
+        self.assertEqual((result["status"], result["requested_generation"], result["latest_success_generation"]),
+                         ("queued", 2, 1))
+
+    def test_android_build_and_promotions_roll_back_after_enqueue_write(self):
+        pending = [self.metadata(), self.metadata(), self.metadata(variant="alternateDebug")]
+        for metadata in pending:
+            self.assertEqual(self.upload(metadata)[0]["state"], "pending_build")
+        manifest = self.manifest()
+        states = self.store.analysis_state_store
+        cycle = self.cycle["id"]
+        previous = states.get_state(cycle)
+        enqueue = AnalysisStateStore.request_in_transaction
+
+        def interrupt(connection, *args):
+            enqueue(connection, *args)
+            self.assertEqual(connection.execute("SELECT requested_generation FROM cycle_analysis_states").fetchone()[0], 1)
+            raise sqlite3.OperationalError("interrupted before commit")
+
+        with patch.object(AnalysisStateStore, "request_in_transaction", side_effect=interrupt):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "interrupted before commit"):
+                self.store.register_build(manifest, self.artifacts(manifest), 1000000)
+        self.assertIsNone(self.store._find_build(self.build_id))
+        self.assertFalse(self.store._build_directory(cycle, self.build_id).exists())
+        for metadata in pending:
+            run = self.store.get_run(metadata["run_id"])
+            self.assertEqual((run["state"], run["analyzable"], run["error_message"]),
+                             ("pending_build", False, "build_not_registered"))
+        self.assertEqual(states.get_state(cycle), previous)
+
+        build, duplicate = self.store.register_build(manifest, self.artifacts(manifest), 1000000)
+        self.assertFalse(duplicate)
+        self.assertEqual(build["pending_runs_promoted"], 2)
+        for metadata in pending[:2]:
+            self.assertTrue(self.store.get_run(metadata["run_id"])["analyzable"])
+        self.assertEqual(self.store.get_run(pending[-1]["run_id"])["error_message"], "run_build_mismatch")
+        self.assertTrue(self.store.register_build(manifest, self.artifacts(manifest), 1000000)[1])
+        result = states.get_state(cycle)
+        self.assertEqual((result["status"], result["requested_generation"], result["last_trigger"], result["latest_run_id"]),
+                         ("queued", 1, "pending_runs_promoted", None))
 
     def test_caller_cannot_declare_instrumentation_exclusions(self):
         def mutation(apk, bundle):
@@ -394,7 +446,18 @@ class AndroidP1Tests(unittest.TestCase):
         self.assertNotIn("platform", registered)
         android = self.manifest()
         self.store.register_build(android, self.artifacts(android), 1000000)
+        self.assertEqual(store.analysis_state_store.get_state(ios_cycle["id"])["requested_generation"], 0)
+        self.assertEqual(self.upload(self.metadata())[0]["state"], "uploaded")
+        ios_metadata = {key: value for key, value in self.metadata().items() if key in (
+            "run_id", "device_id", "process_id", "launch_id", "captured_at",
+        )}
+        ios_metadata.update(schema_version=1, cycle_id=ios_cycle["id"], build_id=manifest["build_id"])
+        run, _ = store.save_run(ios_metadata, hashlib.sha256(raw).hexdigest(), ios_metadata["run_id"] + ".profraw", io.BytesIO(raw), 1000)
+        self.assertTrue(run["analyzable"])
         with sqlite3.connect(self.root / "db") as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (6,))
+            self.assertEqual(set(db.execute("SELECT cycle_id,requested_generation FROM cycle_analysis_states")),
+                             {(ios_cycle["id"], 1), (self.cycle["id"], 1)})
             self.assertEqual(set(db.execute("SELECT platform,coverage_engine FROM builds")), {("ios","llvm"),("android","jacoco")})
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 

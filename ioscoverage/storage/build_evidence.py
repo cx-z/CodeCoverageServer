@@ -8,6 +8,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from ioscoverage.storage.database import sqlite_write_lock
 from ioscoverage.storage.retained_evidence import RetainedBuildEvidenceStore
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -108,7 +109,7 @@ class BuildEvidenceStore:
             raise ValueError("independent evidence completion changed")
         return directory, validated
 
-    def publish(self, cycle_id, build_id, result_directory):
+    def publish(self, cycle_id, build_id, result_directory, *, database_path):
         """Publishes only a completed independent result, with atomic/fsynced pointer replacement."""
 
         cycle_id, build_id = self._uuid(cycle_id), self._uuid(build_id)
@@ -128,7 +129,9 @@ class BuildEvidenceStore:
                 output.write("\n")
                 output.flush()
                 os.fsync(output.fileno())
-            os.replace(temporary, destination)
+            # Marks hold this writer lock through the final discovery check and commit.
+            with sqlite_write_lock(database_path):
+                os.replace(temporary, destination)
             for parent in (destination.parent, self.root, self.analysis_root):
                 descriptor = os.open(str(parent), os.O_RDONLY)
                 try:

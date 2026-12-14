@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import tempfile
 import time
 import traceback
@@ -70,29 +71,31 @@ class AnalysisRoutesMixin:
             analysis_status=state["status"],
         )
         self._send_json(HTTPStatus.ACCEPTED, self._analysis_api_document(state))
-    def _request_analysis_safely(
-        self, cycle_id: str, trigger: str, latest_run_id: Optional[str] = None, persisted: bool = False
-    ) -> None:
-        """Requests background work without changing a committed Build/Run response."""
+    def _notify_persisted_analysis_safely(self, cycle_id: str, trigger: str) -> None:
+        """Wakes the worker after a successful Build or Run commit."""
 
         scheduler = self.config.analysis_scheduler
         if scheduler is None:
             return
         try:
-            state = scheduler.notify_persisted(cycle_id) if persisted else scheduler.request_analysis(cycle_id, trigger, latest_run_id)
-        except (AnalysisStateStoreError, AnalysisSchedulerError) as error:
+            state = scheduler.notify_persisted(cycle_id)
+        except (AnalysisStateStoreError, AnalysisSchedulerError, sqlite3.Error) as error:
             self._log_event(
                 "analysis_request_failed",
                 level=logging.ERROR,
                 cycle_id=cycle_id,
+                phase="notify_persisted",
                 trigger=trigger,
-                reason=error.code,
+                notification_trigger=trigger,
+                reason="analysis_state_read_failed" if isinstance(error, sqlite3.Error) else error.code,
             )
             return
         self._log_event(
             "analysis_requested",
             cycle_id=cycle_id,
-            trigger=trigger,
+            phase="notify_persisted",
+            notification_trigger=trigger,
+            trigger=state["last_trigger"],
             requested_generation=state["requested_generation"],
             analysis_status=state["status"],
         )

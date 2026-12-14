@@ -13,13 +13,15 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from tests.helpers import FakeProjectRegistry
+from concurrent.futures import ThreadPoolExecutor
+from tests.helpers import FakeProjectRegistry, success_document
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from ioscoverage.analysis.scheduler import AnalysisScheduler, AnalysisSchedulerError
 from ioscoverage.lifecycle.runtime_lock import RuntimeLockError, RuntimeProcessLock
 from ioscoverage.storage.analysis_state import AnalysisStateStore
-from ioscoverage.storage.coverage_store import CoverageStore
+from ioscoverage.storage.coverage_store import CoverageStore, CoverageStoreError
 from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrationError
 from server import ProbeConfig, ProbeHTTPServer
 
@@ -505,7 +507,7 @@ class HTTPWorkspace:
                 "head_sha": "3" * 40,
             }
         )["id"]
-        self.state_store = AnalysisStateStore(self.database)
+        self.state_store = coverage_store.analysis_state_store
         self.factory = ControlledOrchestratorFactory(self.root / "analysis")
         self.scheduler = AnalysisScheduler(self.state_store, self.factory)
         config = ProbeConfig(
@@ -550,21 +552,11 @@ class HTTPWorkspace:
 
         return {"Authorization": "Bearer " + self.token}
 
-    def upload_run(self, build_id=None, run_id=None, payload=b"profraw"):
+    def upload_run(self, build_id=None, run_id=None, payload=b"profraw", metadata=None):
         """Uploads one valid Run through the unchanged multipart protocol."""
 
-        build_id = build_id or self.build_id
-        run_id = run_id or str(uuid.uuid4())
-        metadata = {
-            "schema_version": 1,
-            "run_id": run_id,
-            "cycle_id": self.cycle_id,
-            "build_id": build_id,
-            "device_id": str(uuid.uuid4()),
-            "process_id": 123,
-            "launch_id": str(uuid.uuid4()),
-            "captured_at": "2026-09-01T00:00:00Z",
-        }
+        metadata = metadata or run_metadata(self.cycle_id, build_id or self.build_id, run_id)
+        run_id = metadata["run_id"]
         fields = {
             "metadata": json.dumps(metadata, sort_keys=True, separators=(",", ":")),
             "sha256": hashlib.sha256(payload).hexdigest(),
@@ -573,10 +565,12 @@ class HTTPWorkspace:
         headers = {**self.auth(), "Content-Type": content_type, "Content-Length": str(len(body))}
         return self.request("POST", "/api/v1/runs", body, headers), metadata
 
-    def register_direct(self, build_id):
+    def register_direct(self, build_id, git_sha=None):
         """Registers one ready Build without exercising the HTTP trigger."""
 
         manifest, files = build_fixture(self.cycle_id, build_id)
+        if git_sha is not None:
+            manifest["git_sha"] = git_sha
         streams = {name: (filename, io.BytesIO(payload)) for name, (filename, payload) in files.items()}
         return self.server.config.coverage_store.register_build(manifest, streams, 1024 * 1024)
 
@@ -706,21 +700,110 @@ class AutomaticAnalysisHTTPTests(unittest.TestCase):
         self.assertEqual((status, payload["pending_runs_promoted"]), (201, 1))
         self.assertEqual(wait_for_generation(self.workspace.state_store, self.workspace.cycle_id, 1)["last_trigger"], "pending_runs_promoted")
 
-    def test_idempotent_build_replay_does_not_trigger(self):
-        """Does not reuse historical promoted-count metadata as a fresh trigger."""
+    def test_build_without_pending_runs_does_not_trigger(self):
+        self.assertEqual(self.workspace.register_http(str(uuid.uuid4()))[0], 201)
+        self.assertEqual(self.workspace.state_store.get_state(self.workspace.cycle_id)["requested_generation"], 0)
 
-        build_id = str(uuid.uuid4())
-        status, _ = self.workspace.register_http(build_id)
-        self.assertEqual(status, 201)
-        status, payload = self.workspace.register_http(build_id)
-        self.assertEqual((status, payload["idempotent_replay"]), (200, True))
-        self.assertEqual(self.workspace.state_store.get_state(self.workspace.cycle_id)["status"], "idle")
+    def test_delayed_notification_logs_the_observed_generation_trigger(self):
+        workspace = self.workspace
+        pending_build = str(uuid.uuid4())
+        self.assertEqual(workspace.upload_run(build_id=pending_build)[0][0], 202)
+        delayed = threading.Event()
+        resume = threading.Event()
+        notify = workspace.scheduler.notify_persisted
+
+        def delay_first_notification(cycle_id):
+            if not delayed.is_set():
+                delayed.set()
+                self.assertTrue(resume.wait(2))
+            return notify(cycle_id)
+
+        with patch.object(workspace.scheduler, "notify_persisted", side_effect=delay_first_notification):
+            with self.assertLogs(workspace.logger, level="INFO") as logged, ThreadPoolExecutor(1) as pool:
+                run = pool.submit(workspace.upload_run)
+                try:
+                    self.assertTrue(delayed.wait(2))
+                    self.assertEqual(workspace.register_http(pending_build)[0], 201)
+                finally:
+                    resume.set()
+                self.assertEqual(run.result()[0][0], 201)
+        notifications = [json.loads(record.getMessage()) for record in logged.records
+                         if '"event":"analysis_requested"' in record.getMessage()]
+        self.assertEqual(len(notifications), 2)
+        last = notifications[-1]
+        self.assertEqual(
+            (last["phase"], last["notification_trigger"], last["trigger"], last["requested_generation"]),
+            ("notify_persisted", "run_uploaded", "pending_runs_promoted", 2),
+        )
+
+    def test_run_commit_survives_notification_read_error_and_restarts(self):
+        workspace = self.workspace
+        with patch.object(workspace.state_store, "get_state", side_effect=sqlite3.OperationalError("read interrupted")):
+            with self.assertLogs(workspace.logger, level="ERROR") as logged:
+                (status, receipt), metadata = workspace.upload_run()
+        self.assertEqual((status, receipt["run_state"]), (201, "uploaded"))
+        self.assertTrue(any("analysis_state_read_failed" in line for line in logged.output))
+        self.assertEqual(workspace.upload_run(metadata=metadata)[0][0], 200)
+        self.assert_restart_claims_unnotified_generation("run_uploaded")
+
+    def test_build_commit_survives_notification_read_error_and_restarts(self):
+        workspace = self.workspace
+        pending_build = str(uuid.uuid4())
+        for _ in range(2):
+            self.assertEqual(workspace.upload_run(build_id=pending_build)[0][0], 202)
+        self.assertEqual(workspace.state_store.get_state(workspace.cycle_id)["requested_generation"], 0)
+        with patch.object(workspace.state_store, "get_state", side_effect=sqlite3.OperationalError("read interrupted")):
+            with self.assertLogs(workspace.logger, level="ERROR") as logged:
+                status, build = workspace.register_http(pending_build)
+        self.assertEqual((status, build["pending_runs_promoted"]), (201, 2))
+        self.assertTrue(any("analysis_state_read_failed" in line for line in logged.output))
+        status, replay = workspace.register_http(pending_build)
+        self.assertEqual((status, replay["idempotent_replay"], replay["pending_runs_promoted"]), (200, True, 2))
+        self.assert_restart_claims_unnotified_generation("pending_runs_promoted")
+
+    def assert_restart_claims_unnotified_generation(self, trigger):
+        workspace = self.workspace
+        cycle_id = workspace.cycle_id
+        state = workspace.state_store.get_state(cycle_id)
+        self.assertEqual((state["status"], state["requested_generation"], state["last_trigger"]),
+                         ("queued", 1, trigger))
+        self.assertEqual(workspace.factory.calls, [])
+        self.assertTrue(workspace.scheduler.shutdown(2))
+
+        reopened = AnalysisStateStore(workspace.database)
+        replacement = AnalysisScheduler(reopened, workspace.factory)
+        try:
+            replacement.start()
+            state = wait_for_status(reopened, cycle_id, "succeeded")
+            self.assertEqual((state["requested_generation"], state["completed_generation"]), (1, 1))
+            replacement.notify_persisted(cycle_id)
+            replacement.notify_persisted(cycle_id)
+            self.assertEqual(reopened.get_state(cycle_id), state)
+            self.assertEqual(workspace.factory.calls, [cycle_id])
+            self.assertEqual(state["attempt_count"], 1)
+        finally:
+            self.assertTrue(replacement.shutdown(2))
+
+    def test_run_uploads_during_analysis_coalesce_to_latest_generation(self):
+        workspace = self.workspace
+        workspace.factory.block_first = True
+        self.assertEqual(workspace.upload_run()[0][0], 201)
+        self.assertTrue(workspace.factory.started.wait(2))
+        for generation in (2, 3):
+            self.assertEqual(workspace.upload_run()[0][0], 201)
+            state = workspace.state_store.get_state(workspace.cycle_id)
+            self.assertEqual((state["running_generation"], state["requested_generation"]), (1, generation))
+        workspace.factory.release.set()
+        state = wait_for_status(workspace.state_store, workspace.cycle_id, "succeeded")
+        self.assertEqual((state["completed_generation"], state["attempt_count"]), (3, 2))
+        self.assertEqual(workspace.factory.max_active, 1)
 
     def test_historical_build_run_also_triggers_current_cycle(self):
         """Does not restrict trigger eligibility to the Cycle head Build."""
 
         historical = str(uuid.uuid4())
-        self.workspace.register_direct(historical)
+        build, _ = self.workspace.register_direct(historical, git_sha="4" * 40)
+        self.assertNotEqual(build["git_sha"], "3" * 40)
         self.assertEqual(self.workspace.upload_run(build_id=historical)[0][0], 201)
         self.assertEqual(wait_for_generation(self.workspace.state_store, self.workspace.cycle_id, 1)["last_trigger"], "run_uploaded")
 
@@ -835,15 +918,159 @@ class AutomaticAnalysisHTTPTests(unittest.TestCase):
         self.assertEqual(payload["error"]["code"], "fixture_analysis_failed")
 
 
-def success_document():
-    """Returns one valid small state-store success payload."""
+class IOSInputTransactionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.store = CoverageStore(
+            root / "db", root / "data",
+            FakeProjectRegistry(FakeRepository(root), bundle_ids=("com.example.coverage",)),
+            FakeArtifactValidator(),
+        )
+        self.cycle = self.store.create_cycle(dict(
+            schema_version=1, project="ExampleApp", target_branch="main",
+            base_sha="1" * 40, head_sha="3" * 40,
+        ))["id"]
+        self.states = self.store.analysis_state_store
+        self.build = str(uuid.uuid4())
 
+    def register(self):
+        manifest, files = build_fixture(self.cycle, self.build)
+        streams = {role: (name, io.BytesIO(raw)) for role, (name, raw) in files.items()}
+        return self.store.register_build(manifest, streams, 1024)
+
+    def upload(self, metadata, payload=b"raw", suffix=".profraw"):
+        return self.store.save_run(
+            metadata, hashlib.sha256(payload).hexdigest(), metadata["run_id"] + suffix,
+            io.BytesIO(payload), 1024,
+        )
+
+    def test_ios_only_store_queues_raw_and_indexed(self):
+        from tests.aggregation_fixtures import indexed_metadata
+
+        self.register()
+        for generation, (metadata, payload, suffix) in enumerate((
+            (run_metadata(self.cycle, self.build), b"raw", ".profraw"),
+            (indexed_metadata(run_metadata(self.cycle, self.build)),
+             bytes.fromhex("ff6c70726f6669810c00000000000000"), ".profdata"),
+        ), 1):
+            run, replay = self.upload(metadata, payload, suffix)
+            self.assertTrue(run["analyzable"])
+            self.assertFalse(replay)
+            state = self.states.get_state(self.cycle)
+            self.assertEqual((state["status"], state["requested_generation"]), ("queued", generation))
+            self.assertEqual((state["last_trigger"], state["latest_run_id"]), ("run_uploaded", run["id"]))
+
+    def test_run_retries_exact_orphan_and_preserves_conflicting_bytes(self):
+        self.register()
+        metadata = run_metadata(self.cycle, self.build)
+        with patch.object(self.store, "_insert_run", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.upload(metadata)
+        self.assertIsNone(self.store._find_run(metadata["run_id"]))
+        self.assertEqual(self.states.get_state(self.cycle)["requested_generation"], 0)
+        profile = self.store._run_directory(self.cycle, metadata["run_id"]) / "payload.profraw"
+        original = profile.read_bytes()
+        profile.write_bytes(b"conflict")
+        with self.assertRaisesRegex(CoverageStoreError, "immutable identity"):
+            self.upload(metadata)
+        self.assertEqual(profile.read_bytes(), b"conflict")
+        self.assertEqual(self.states.get_state(self.cycle)["requested_generation"], 0)
+        profile.write_bytes(original)
+        self.assertFalse(self.upload(metadata)[1])
+        self.assertTrue(self.upload(metadata)[1])
+        self.assertEqual(self.states.get_state(self.cycle)["requested_generation"], 1)
+
+    def test_build_retries_exact_orphan_and_preserves_conflicting_entries(self):
+        metadata = run_metadata(self.cycle, self.build)
+        self.assertEqual(self.upload(metadata)[0]["state"], "pending_build")
+        with patch.object(self.store, "_insert_build", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.register()
+        self.assertIsNone(self.store._find_build(self.build))
+        self.assertEqual(self.store.get_run(metadata["run_id"])["state"], "pending_build")
+        extra = self.store._build_directory(self.cycle, self.build) / "unexpected"
+        extra.write_bytes(b"keep this")
+        with self.assertRaisesRegex(CoverageStoreError, "different content"):
+            self.register()
+        self.assertEqual(extra.read_bytes(), b"keep this")
+        self.assertEqual(self.states.get_state(self.cycle)["requested_generation"], 0)
+        extra.unlink()
+        build, replay = self.register()
+        self.assertEqual((build["pending_runs_promoted"], replay), (1, False))
+        self.assertTrue(self.register()[1])
+        self.assertEqual(self.store.get_run(metadata["run_id"])["state"], "uploaded")
+        self.assertEqual(self.states.get_state(self.cycle)["requested_generation"], 1)
+
+    def test_run_and_generation_roll_back_after_enqueue_write(self):
+        self.register()
+        self.states.request_analysis(self.cycle, "manual_retry")
+        self.states.claim(self.cycle)
+        self.states.complete_success(self.cycle, 1, success_document())
+        previous = self.states.get_state(self.cycle)
+        metadata = run_metadata(self.cycle, self.build)
+        enqueue = AnalysisStateStore.request_in_transaction
+
+        def interrupt(connection, *args):
+            enqueue(connection, *args)
+            self.assertEqual(connection.execute("SELECT requested_generation FROM cycle_analysis_states").fetchone()[0], 2)
+            raise sqlite3.OperationalError("interrupted before commit")
+
+        with patch.object(AnalysisStateStore, "request_in_transaction", side_effect=interrupt):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "interrupted before commit"):
+                self.upload(metadata)
+        self.assertIsNone(self.store._find_run(metadata["run_id"]))
+        self.assertFalse(self.store._run_directory(self.cycle, metadata["run_id"]).exists())
+        self.assertEqual(self.states.get_state(self.cycle), previous)
+        self.assertFalse(self.upload(metadata)[1])
+        self.assertTrue(self.upload(metadata)[1])
+        state = self.states.get_state(self.cycle)
+        self.assertEqual((state["requested_generation"], state["latest_success_generation"]), (2, 1))
+
+    def test_build_promotions_and_generation_roll_back_after_enqueue_write(self):
+        pending = [run_metadata(self.cycle, self.build) for _ in range(2)]
+        for metadata in pending:
+            self.assertEqual(self.upload(metadata)[0]["state"], "pending_build")
+        previous = self.states.get_state(self.cycle)
+        enqueue = AnalysisStateStore.request_in_transaction
+
+        def interrupt(connection, *args):
+            enqueue(connection, *args)
+            self.assertEqual(connection.execute("SELECT requested_generation FROM cycle_analysis_states").fetchone()[0], 1)
+            raise sqlite3.OperationalError("interrupted before commit")
+
+        with patch.object(AnalysisStateStore, "request_in_transaction", side_effect=interrupt):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "interrupted before commit"):
+                self.register()
+        self.assertIsNone(self.store._find_build(self.build))
+        self.assertFalse(self.store._build_directory(self.cycle, self.build).exists())
+        for metadata in pending:
+            run = self.store.get_run(metadata["run_id"])
+            self.assertEqual((run["state"], run["analyzable"], run["error_message"]),
+                             ("pending_build", False, "build_not_registered"))
+        self.assertEqual(self.states.get_state(self.cycle), previous)
+        build, duplicate = self.register()
+        self.assertFalse(duplicate)
+        self.assertEqual(build["pending_runs_promoted"], 2)
+        for metadata in pending:
+            self.assertTrue(self.store.get_run(metadata["run_id"])["analyzable"])
+        self.assertTrue(self.register()[1])
+        state = self.states.get_state(self.cycle)
+        self.assertEqual((state["requested_generation"], state["last_trigger"], state["latest_run_id"]),
+                         (1, "pending_runs_promoted", None))
+
+
+def run_metadata(cycle_id, build_id, run_id=None):
     return {
-        "orchestration_input_sha256": "a" * 64,
-        "cycle_input_set_sha256": "b" * 64,
-        "current_build_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        "output_directory": "/fixed/analysis/result",
-        "summary": {"covered": 6, "uncovered": 4},
+        "schema_version": 1,
+        "run_id": run_id or str(uuid.uuid4()),
+        "cycle_id": cycle_id,
+        "build_id": build_id,
+        "device_id": str(uuid.uuid4()),
+        "process_id": 123,
+        "launch_id": str(uuid.uuid4()),
+        "captured_at": "2026-09-01T00:00:00Z",
     }
 
 

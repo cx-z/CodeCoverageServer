@@ -33,7 +33,7 @@ from ioscoverage.server.logging import configure_logging, write_log
 from ioscoverage.server.log_retention import CONSOLE_CAPTURE_ENV, LogRetention
 from ioscoverage.lifecycle.analysis_diagnostics import AnalysisDiagnosticRetention, finish_attempt, recover_stopped_attempts
 from ioscoverage.server.termination import TerminationSignals
-from ioscoverage.storage.analysis_state import AnalysisStateStore, AnalysisStateStoreError
+from ioscoverage.storage.analysis_state import AnalysisStateStoreError
 from ioscoverage.storage.accounts import AccountStore, AccountStoreError
 from ioscoverage.storage.coverage_store import CoverageStore
 from ioscoverage.storage.reports import CoverageReportStore
@@ -80,7 +80,7 @@ def create_server(
         runtime_paths.database, runtime_paths.data_dir, project_registry, artifact_validator,
         retained_evidence_store=retained_evidence_store,
     )
-    analysis_state_store = AnalysisStateStore(runtime_paths.database)
+    analysis_state_store = coverage_store.analysis_state_store
     account_store = AccountStore(runtime_paths.database)
     report_store = CoverageReportStore(runtime_paths.analysis_dir, analysis_state_store)
     diagnostics = None

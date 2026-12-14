@@ -9,7 +9,7 @@ These rules are ordinary-task stop conditions. A change that needs to violate on
 - A Run remains tied to the Cycle/Build that created it. Optional indexed aggregation keeps one object/one Run in the existing table; its canonical metadata fingerprint binds the complete sorted source declaration. Provenance never creates source rows, proves source/content equivalence or authorizes deleting another Run. A complete unknown-Build Run may remain `pending_build` and later be promoted.
 - MR line marks are Cycle-owned. Fixed, ordered observations advance their confirmed Git locations. A confirmed edit/deletion ends a record permanently. The Cycle projection only adds a marked subset to uncovered rows and binds writes to the issued evidence and observation revision.
 - Idempotent replay succeeds only for the same stable identity and content; conflicting content is rejected.
-- Uploads use staging, size/SHA validation, fsync, and atomic publication before success.
+- Uploads use staging, size/SHA validation, fsync, and atomic publication before success. Both platforms recover post-rename orphans only after an exact path and byte match against the newly validated input. Recovery re-fsyncs the files and directories and preserves conflicting paths.
 - Existing SQLite schema, triggers, meanings, and runtime paths are not silently migrated or reinterpreted.
 - `project + mr_iid` identifies one Cycle when IID is present; equal IIDs in different projects remain independent.
 - A developer can enumerate or read a Cycle only after that platform account submitted the MR through Web. Multiple submitters share the same Cycle; legacy relation-free Cycles remain admin/operator-only until submission establishes a relation.
@@ -36,6 +36,7 @@ These rules are ordinary-task stop conditions. A change that needs to violate on
 
 ## Scheduling and security
 
+- Both platforms commit each first analyzable Run, or each new Build and its pending Run promotions, with one analysis generation in the same SQLite transaction. Pending uploads, Builds with zero promotions, and exact replays add zero generations. HTTP wakes the worker after commit. Its notification leaves the requested generation unchanged.
 - Run upload success does not wait for LLVM and is not reversed by later analysis failure.
 - One global worker runs one Cycle analysis at a time; generations coalesce new input without letting stale completion overwrite newer state.
 - Online cleanup runs only while the server owns `server.lock`, the analysis worker is paused and idle, and the Cycle/Build/Run mutation guard is held. Queued generations are preserved; a running generation blocks deletion. HTTP serving remains active, and a report read whose stale latest-success generation disappears retries only the newly persisted immutable identity once.
@@ -66,7 +67,7 @@ These rules are ordinary-task stop conditions. A change that needs to violate on
   unknown, staged, pending or running dependencies retain the data.
 - Schema v5 rollback requires a consistent stopped-writer DB/registry/file snapshot; old service code must not read v5.
 
-Android new analyzable input and its generation request commit atomically in one SQLite transaction. Post-rename orphan recovery accepts only exact byte/path identity, re-fsyncs input and never overwrites a conflicting orphan. Intrinsic AGP exclusions are server-owned and explicitly indexed; they are not user-selected module exclusions.
+Intrinsic AGP exclusions are server-owned and explicitly indexed; they are not user-selected module exclusions.
 
 Android formal raw-reference contracts consume the exact
 durable current independent raw for their exact Build/actual Run-set/tool-policy identity.

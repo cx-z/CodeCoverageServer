@@ -102,7 +102,18 @@ class AndroidHTTPTests(unittest.TestCase):
         self.assertEqual(state["error_code"], "android_analysis_not_available")
         status, replay = self.request("POST", "/api/v1/runs", body, "run-fixture", {"Content-Type": content_type})
         self.assertEqual(status, 200); self.assertTrue(replay["idempotent_replay"])
+        status, build_replay = self.request("POST", "/api/v1/builds", build_body, headers={"Content-Type": build_type})
+        self.assertEqual((status, build_replay["idempotent_replay"], build_replay["pending_runs_promoted"]),
+                         (200, True, 1))
         self.assertEqual(self.states.get_state(self.cycle["id"])["requested_generation"], 1)
+        ready_metadata = self.metadata()
+        ready_body, ready_type, ready_payload = self.run_body(ready_metadata)
+        status, accepted = self.request("POST", "/api/v1/runs", ready_body, "run-fixture", {"Content-Type": ready_type})
+        self.assertEqual((status, accepted["run_state"], accepted["analyzable"]), (201, "uploaded", True))
+        self.assertEqual(accepted["profile_format"], "jacoco_exec")
+        self.assertEqual(accepted["metadata_sha256"], hashlib.sha256(encoded(ready_metadata)).hexdigest())
+        self.assertEqual(accepted["sha256"], hashlib.sha256(ready_payload).hexdigest())
+        self.assertEqual(self.states.get_state(self.cycle["id"])["requested_generation"], 2)
         self.assertTrue((self.store._run_directory(self.cycle["id"], metadata["run_id"]) / "payload.exec").is_file())
 
     def test_gzip_crc_members_and_over_limit_preserve_pending(self):

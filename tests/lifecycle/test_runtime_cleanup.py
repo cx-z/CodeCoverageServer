@@ -290,7 +290,7 @@ class RuntimeDataCleanerTests(unittest.TestCase):
             fixture._write_json(independent / name, payload)
         fixture._complete(independent, "completion.json", "input_set_sha256", independent_sha)
         store = BuildEvidenceStore(fixture.paths.analysis_dir)
-        reference = store.publish(fixture.cycle_id, fixture.build_id, independent)
+        reference = store.publish(fixture.cycle_id, fixture.build_id, independent, database_path=fixture.paths.database)
         before = (fixture.cycle_dir / "summary.json").read_bytes()
         result = RuntimeDataCleaner(fixture.paths).run(apply=True)
         self.assertTrue(independent.is_dir())

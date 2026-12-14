@@ -260,7 +260,7 @@ class BuildRegistrationSyncTests(unittest.TestCase):
         handler._log_event = Mock()
         handler._send_json = Mock()
         handler._send_domain_error = Mock()
-        handler._request_analysis_safely = Mock()
+        handler._notify_persisted_analysis_safely = Mock()
         return handler, manifest
 
     def test_missing_objects_sync_once_then_retry_with_original_manifest_and_stream(self):
@@ -275,7 +275,7 @@ class BuildRegistrationSyncTests(unittest.TestCase):
         synchronizer.ensure_cycle.assert_called_once_with(manifest["cycle_id"], ("a"*40, "b"*40, "c"*40))
         self.assertEqual(store.register_build.call_args_list[0], store.register_build.call_args_list[1])
         self.assertEqual(handler._send_json.call_args.args[0], 201)
-        handler._request_analysis_safely.assert_not_called()
+        handler._notify_persisted_analysis_safely.assert_not_called()
 
     def test_sync_failure_returns_safe_503_without_retry_or_success(self):
         """Keeps upstream failures distinct from invalid artifacts or Git snapshot mismatches."""

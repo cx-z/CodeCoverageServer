@@ -88,7 +88,7 @@ class AnalysisScheduler:
         return state
 
     def notify_persisted(self, cycle_id: str) -> Dict[str, object]:
-        """Wakes existing durable Android work without requesting another generation."""
+        """Wakes existing durable input-triggered work without requesting another generation."""
 
         state = self.state_store.get_state(cycle_id)
         with self._condition:

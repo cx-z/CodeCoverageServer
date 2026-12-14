@@ -47,3 +47,15 @@ class FakeProjectRegistry:
     def repository(self, project):
         self.require(project)
         return self._repository
+
+
+def success_document():
+    """Returns one valid small state-store success payload."""
+
+    return {
+        "orchestration_input_sha256": "a" * 64,
+        "cycle_input_set_sha256": "b" * 64,
+        "current_build_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "output_directory": "/fixed/analysis/result",
+        "summary": {"covered": 6, "uncovered": 4},
+    }

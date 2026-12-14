@@ -1,7 +1,7 @@
 # Automatic analysis workflow
 
 1. **Entry:** valid Run, pending-Run promotion, or admin/operator retry.
-2. **Call chain:** route -> `AnalysisScheduler.request_analysis` -> `AnalysisStateStore` generation -> worker claim -> process-isolated `CycleAnalysisOrchestrator.analyze`.
+2. **Call chain:** on both platforms, the input store commits the Run or Build and any pending promotions with the generation via `AnalysisStateStore.request_in_transaction`. The HTTP route calls `AnalysisScheduler.notify_persisted` after commit. Admin/operator retry still uses `AnalysisScheduler.request_analysis`. The worker claims the durable generation and runs the process-isolated `CycleAnalysisOrchestrator.analyze`.
 3. **Persistence:** generation and small latest-success references in SQLite; immutable stage outputs under root `analysis/`.
 4. **Background behavior:** one global scheduler worker; new generations arriving during a run coalesce into one subsequent latest snapshot. Each production attempt owns a separate process group containing the orchestrator and its LLVM/Git commands. That execution chain inherits the server's runtime-lock lease, so runtime ownership survives an unexpected parent-service exit until the last analysis process exits. Coordinated cleanup may pause new claims only after the active analysis completes; queued generations remain durable and resume afterward.
 5. **Success:** state points to a completion-validated orchestration and Cycle result. The report API reads that latest success.
@@ -17,7 +17,7 @@ If formal selection fails with no current Build or no analyzable current-Build R
 
 P1 engine dispatch occurs before input selection, independent-evidence publication or any LLVM analyzer call. Android dispatches to analysis/android only with the validated operator-owned helper installation; otherwise it returns engine_dispatch/android_analysis_not_available, preserving input and previous success. Unsupported persisted engine combinations fail closed. The installed helper validates each exec against same-Build originals and publishes completion-protected JaCoCo line evidence; cross-Build inheritance/MR projection remain T11/T12.
 
-Android generation requests use the same SQLite transaction as new analyzable input. AnalysisScheduler.notify_persisted only wakes existing durable work; it never changes generation. Existing startup queued/running recovery handles crashes before the HTTP wakeup. This adds no second queue or client/server negotiation.
+One first analyzable Run or one Build that promotes any number of matching pending Runs adds one generation. Pending uploads, Build registrations with no promotions, and exact input replays add zero. Notification leaves generation unchanged. If the process stops after commit or the HTTP notification fails, startup discovers durable queued work and recovers interrupted running work. A notification read failure is logged while the committed receipt is returned. The existing notification event names carry `phase=notify_persisted` and the originating `notification_trigger`. On success, `trigger` and `requested_generation` describe the same SQLite state read by the notification, which may reflect a newer input.
 
 Android dispatch precedes LLVM orchestration workspace creation. Android owns
 its own publication staging. The shared orchestrator lazily creates a workspace

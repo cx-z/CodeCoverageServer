@@ -16,6 +16,7 @@ from typing import BinaryIO, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from ioscoverage.integrations.xcode_artifacts import ArtifactValidationError
 from ioscoverage.integrations.git_repository import GitRepositoryError
+from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.common import *
 from ioscoverage.storage.android_contract import validate_manifest, run_matches_build
 from ioscoverage.storage.android_bundle import validate_bundle
@@ -118,16 +119,7 @@ class BuildStoreMixin:
                         raise CoverageStoreError(error.code, error.message) from error
                     normalized["macho_uuids"] = actual_uuids
                 self._fsync_directory(artifact_dir)
-                self._fsync_directory(staging_dir)
-                final_dir.parent.mkdir(parents=True, exist_ok=True)
-                recovered = False
-                if android:
-                    recovered = self._publish_android_input(staging_dir, final_dir)
-                else:
-                    if final_dir.exists():
-                        raise CoverageStoreError("storage_conflict", "Build storage path already exists without metadata")
-                    os.replace(str(staging_dir), str(final_dir))
-                    self._fsync_directory(final_dir.parent)
+                recovered = self._publish_input(staging_dir, final_dir)
                 try:
                     self._insert_build(normalized, manifest_sha256, manifest_bytes.decode("utf-8"))
                 except Exception:
@@ -178,60 +170,69 @@ class BuildStoreMixin:
     def _insert_build(
         self, normalized: Mapping[str, object], manifest_sha256: str, manifest_json: str
     ) -> None:
-        """Commits Build metadata and promotes matching pending Runs in one transaction."""
+        """Commits the Build, pending Run promotions and their generation together."""
 
-        if normalized.get("platform") == "android":
-            self._insert_android_build(normalized, manifest_sha256, manifest_json)
-            return
-        artifacts = normalized["artifacts"]  # type: ignore[assignment]
-        macho_uuids = normalized["macho_uuids"]  # type: ignore[assignment]
-        debug_artifact = artifacts.get("debug_dylib")
-        debug_uuids = macho_uuids.get("debug_dylib")
         with self._database() as connection:
             connection.execute("BEGIN IMMEDIATE")
             promoted = self._promote_matching_runs(connection, normalized)
-            connection.execute(
-                """
-                INSERT INTO builds (
-                    id, cycle_id, schema_version, git_sha, target_sha_at_build,
-                    merge_base_sha, coverage_binary, bundle_id, app_version,
-                    bundle_version, xcode_version, swift_version,
-                    main_executable_uuids_json, debug_dylib_uuids_json, dsym_uuids_json,
-                    manifest_sha256, manifest_json,
-                    main_executable_sha256, main_executable_size,
-                    debug_dylib_sha256, debug_dylib_size, dsym_sha256, dsym_size,
-                    artifact_state, pending_runs_promoted, created_at
-                ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
-                """,
-                (
-                    normalized["build_id"],
-                    normalized["cycle_id"],
-                    normalized["git_sha"],
-                    normalized["target_sha_at_build"],
-                    normalized["merge_base_sha"],
-                    normalized["coverage_binary"],
-                    normalized["bundle_id"],
-                    normalized["app_version"],
-                    normalized["bundle_version"],
-                    normalized["xcode_version"],
-                    normalized["swift_version"],
-                    json.dumps(macho_uuids["main_executable"], separators=(",", ":")),
-                    json.dumps(debug_uuids, separators=(",", ":"))
-                    if debug_uuids is not None
-                    else None,
-                    json.dumps(macho_uuids["dsym"], separators=(",", ":")),
-                    manifest_sha256,
-                    manifest_json,
-                    artifacts["main_executable"]["sha256"],
-                    artifacts["main_executable"]["size"],
-                    debug_artifact["sha256"] if debug_artifact is not None else None,
-                    debug_artifact["size"] if debug_artifact is not None else None,
-                    artifacts["dsym"]["sha256"],
-                    artifacts["dsym"]["size"],
-                    promoted,
-                    self._utc_now(),
-                ),
-            )
+            if normalized.get("platform") == "android":
+                self._insert_android_build(connection, normalized, manifest_sha256, manifest_json, promoted)
+            else:
+                self._insert_ios_build(connection, normalized, manifest_sha256, manifest_json, promoted)
+            if promoted:
+                AnalysisStateStore.request_in_transaction(
+                    connection, normalized["cycle_id"], "pending_runs_promoted",
+                    None, self._utc_now(),
+                )
+
+    def _insert_ios_build(self, connection, normalized, manifest_sha256, manifest_json, promoted):
+        artifacts = normalized["artifacts"]
+        macho_uuids = normalized["macho_uuids"]
+        debug_artifact = artifacts.get("debug_dylib")
+        debug_uuids = macho_uuids.get("debug_dylib")
+        connection.execute(
+            """
+            INSERT INTO builds (
+                id, cycle_id, schema_version, git_sha, target_sha_at_build,
+                merge_base_sha, coverage_binary, bundle_id, app_version,
+                bundle_version, xcode_version, swift_version,
+                main_executable_uuids_json, debug_dylib_uuids_json, dsym_uuids_json,
+                manifest_sha256, manifest_json,
+                main_executable_sha256, main_executable_size,
+                debug_dylib_sha256, debug_dylib_size, dsym_sha256, dsym_size,
+                artifact_state, pending_runs_promoted, created_at
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
+            """,
+            (
+                normalized["build_id"],
+                normalized["cycle_id"],
+                normalized["git_sha"],
+                normalized["target_sha_at_build"],
+                normalized["merge_base_sha"],
+                normalized["coverage_binary"],
+                normalized["bundle_id"],
+                normalized["app_version"],
+                normalized["bundle_version"],
+                normalized["xcode_version"],
+                normalized["swift_version"],
+                json.dumps(macho_uuids["main_executable"], separators=(",", ":")),
+                json.dumps(debug_uuids, separators=(",", ":"))
+                if debug_uuids is not None
+                else None,
+                json.dumps(macho_uuids["dsym"], separators=(",", ":")),
+                manifest_sha256,
+                manifest_json,
+                artifacts["main_executable"]["sha256"],
+                artifacts["main_executable"]["size"],
+                debug_artifact["sha256"] if debug_artifact is not None else None,
+                debug_artifact["size"] if debug_artifact is not None else None,
+                artifacts["dsym"]["sha256"],
+                artifacts["dsym"]["size"],
+                promoted,
+                self._utc_now(),
+            ),
+        )
+
     def _validate_build_manifest(self, manifest: Mapping[str, object]) -> Dict[str, object]:
         """Validates the stable Build identity and declared artifact shape."""
 
@@ -401,19 +402,11 @@ class BuildStoreMixin:
                 connection.execute("UPDATE runs SET error_message='run_build_mismatch' WHERE id=?", (row["id"],))
         return promoted
 
-    def _insert_android_build(self, manifest, manifest_sha256, manifest_json):
-        """Commits Android identity and checked pending promotions in one transaction."""
-        with self._database() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            promoted = self._promote_matching_runs(connection, manifest)
-            connection.execute("""INSERT INTO builds
-                (id, cycle_id, schema_version, git_sha, target_sha_at_build, merge_base_sha,
-                 manifest_sha256, manifest_json, artifact_state, pending_runs_promoted,
-                 created_at, platform, coverage_engine)
-                VALUES (?, ?, 2, ?, ?, ?, ?, ?, 'ready', ?, ?, 'android', 'jacoco')""",
-                (manifest["build_id"], manifest["cycle_id"], manifest["git_sha"], manifest["target_sha_at_build"],
-                 manifest["merge_base_sha"], manifest_sha256, manifest_json, promoted, self._utc_now()))
-
-            if promoted:
-                from ioscoverage.storage.analysis_state import AnalysisStateStore
-                AnalysisStateStore.request_in_transaction(connection, manifest["cycle_id"], "pending_runs_promoted", None, self._utc_now())
+    def _insert_android_build(self, connection, manifest, manifest_sha256, manifest_json, promoted):
+        connection.execute("""INSERT INTO builds
+            (id, cycle_id, schema_version, git_sha, target_sha_at_build, merge_base_sha,
+             manifest_sha256, manifest_json, artifact_state, pending_runs_promoted,
+             created_at, platform, coverage_engine)
+            VALUES (?, ?, 2, ?, ?, ?, ?, ?, 'ready', ?, ?, 'android', 'jacoco')""",
+            (manifest["build_id"], manifest["cycle_id"], manifest["git_sha"], manifest["target_sha_at_build"],
+             manifest["merge_base_sha"], manifest_sha256, manifest_json, promoted, self._utc_now()))

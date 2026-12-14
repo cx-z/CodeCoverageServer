@@ -302,7 +302,8 @@ class AndroidCycleAnalyzer:
                 validate_history(store,inputs)
                 validate_formal_outputs(inputs,{p.relative_to(staging).as_posix():None
                     for p in staging.rglob('*') if p.is_file()})
-            publish(staging,final_cycle,"cycle_input_set_sha256",result_sha)
+            publish(staging, final_cycle, "cycle_input_set_sha256", result_sha,
+                    evidence_database=self.configuration.database_path if independent else None)
             if independent:
                 return CycleAnalysisOrchestrationResult(result_sha,final_cycle,summary,False)
             staging = Path(tempfile.mkdtemp(prefix="android-orchestration-",dir=self._staging_root(cycle["id"])))

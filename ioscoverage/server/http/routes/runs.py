@@ -81,10 +81,7 @@ class RunRoutesMixin:
             and bool(run["analyzable"])
             and run["error_message"] in (None, "")
         ):
-            self._request_analysis_safely(
-                str(run["cycle_id"]), "run_uploaded", str(run["id"]),
-                persisted=run["metadata"].get("schema_version") == 2
-            )
+            self._notify_persisted_analysis_safely(str(run["cycle_id"]), "run_uploaded")
         self._send_json(
             status,
             {

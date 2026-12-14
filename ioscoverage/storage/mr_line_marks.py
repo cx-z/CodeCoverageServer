@@ -111,6 +111,7 @@ class MRLineMarkStore(DatabaseMixin):
         """Commits the validated row action against the current Cycle and evidence generation."""
 
         with self._database() as connection:
+            # Both independent publishers take this writer lock at their visibility boundary.
             connection.execute("BEGIN IMMEDIATE")
             state = self._state(connection, cycle_id)
             success = connection.execute(

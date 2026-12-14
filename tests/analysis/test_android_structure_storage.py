@@ -1,5 +1,6 @@
 """Lossless method structures retain proofs and fail closed at storage boundaries."""
 
+import sqlite3
 import base64
 import errno
 import gzip
@@ -331,6 +332,8 @@ class AndroidStructureStorageTests(unittest.TestCase):
                 source_root_id='main',source_path='Owner.java',module_id=':app',class_id='1',sha256='d'*64)])),
             'build-chain.json':encoded(dict(instrumentation_exclusions={}))}
         config = AnalysisConfiguration(self.root/'instance/db', data, self.root/'analysis/single-build')
+        config.database_path.parent.mkdir(parents=True, exist_ok=True)
+        sqlite3.connect(config.database_path).close()
         analyzer = AndroidCycleAnalyzer(config)
         snapshot = dict(cycle=dict(id=cycle,head_sha=manifest['git_sha'],project='fixture'), builds=[build],runs=[run])
         def helper(runner, label, arguments, **kwargs):

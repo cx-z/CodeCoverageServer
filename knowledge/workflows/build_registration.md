@@ -3,7 +3,7 @@
 1. **Entry:** packaging Token or operator compatibility `POST /api/v1/builds` multipart.
 2. **Call chain:** router -> `BuildRoutesMixin` -> bounded multipart parser -> `CoverageStore.register_build` -> Cycle.project -> ProjectRegistry repository/Bundle allowlist -> Git and Xcode validators.
 3. **Persistence:** manifest and artifacts stage under `data/.staging`, then publish using generic logical-role filenames; original safe upload names stay in the manifest.
-4. **Background trigger:** only when this new Build actually promotes one or more pending Runs.
+4. **Background trigger:** on both platforms, the Build, pending Run promotion results, and generation request share one SQLite transaction. A Build promoting one or more Runs adds one generation and HTTP calls `notify_persisted` after commit. A Build with zero promotions or an exact replay adds zero generations.
 5. **Success:** created or idempotent replay response with the existing fields.
 6. **Failure:** set/size/SHA/Git/UUID/ZIP/identity failures publish no partial Build; a replay cannot replace Build identity.
 
@@ -17,4 +17,4 @@ coveragectl normally receives a known `cycle_id` plus packaging Token. That scop
 
 Android schema 2 dispatches after Cycle.project validation to fixed apk/analysis_bundle roles, not Xcode. Binary APK package/version, fixed metadata, DEX inventory/probe class IDs, compiler/archive/source snapshots and Git/gitlink identities are checked before the existing atomic publication. D8 synthetic classes require explicit origin inventory; arbitrary exclusions are not accepted. Pending promotion rechecks schema/platform/app/variant/runtime identities; mismatches retain evidence. Production bundle schema and trusted-builder boundary: `docs/android_protocol.md`.
 
-Android crash recovery verifies the complete existing orphan against the newly validated staging input before inserting metadata; conflicts are preserved. DEX binding uses actual getProbes call arguments rather than a scanned long constant. Pinned AGP COPY rules require exact instrumentation_exclusions; executable missing instrumentation fails. The signed-real-APK verifier is android_sdk/verification/verify_p1_server.py (test-only, temporary runtime).
+For both platforms, crash recovery checks the complete existing orphan against the newly validated staging tree and re-fsyncs exact matches before inserting metadata. Conflicts are preserved. DEX binding uses actual getProbes call arguments rather than a scanned long constant. Pinned AGP COPY rules require exact instrumentation_exclusions; executable missing instrumentation fails. The signed-real-APK verifier is android_sdk/verification/verify_p1_server.py (test-only, temporary runtime).

@@ -21,7 +21,7 @@ The server receives immutable iOS Build artifacts and user-triggered raw/indexed
 ```text
 platform Session -> MR URL -> GitLab read-only MR lookup -> shared Cycle + submitter relation
 packaging Mac -> Build manifest + Mach-O/dSYM -> storage
-iPhone user upload -> gzip multipart (Run metadata + raw/indexed profile) -> storage -> scheduler
+iOS/Android Run upload -> multipart -> storage commits input + generation -> HTTP wakes scheduler
 scheduler -> process-isolated Cycle orchestrator
   -> per-Build LLVM export
   -> current fixed Git diff

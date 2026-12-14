@@ -3,7 +3,10 @@
 import hashlib
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
+
+from ioscoverage.storage.database import sqlite_write_lock
 
 
 def encoded(value):
@@ -42,7 +45,7 @@ def sync(path):
         os.close(descriptor)
 
 
-def publish(staging,destination,identity_field,value):
+def publish(staging,destination,identity_field,value, *, evidence_database=None):
     """Sync all output bytes and ancestry; never replace an existing result."""
     outputs = {}
     for path in sorted(staging.rglob("*")):
@@ -57,9 +60,11 @@ def publish(staging,destination,identity_field,value):
         sync(directory)
     sync(staging)
     destination.parent.mkdir(parents=True,exist_ok=True)
-    if destination.exists():
-        raise ValueError("immutable result already exists")
-    os.rename(staging,destination)
+    # For independent evidence, the rename is what makes the completion discoverable.
+    with sqlite_write_lock(evidence_database) if evidence_database is not None else nullcontext():
+        if destination.exists():
+            raise ValueError("immutable result already exists")
+        os.rename(staging,destination)
     parent = destination.parent
     while True:
         sync(parent)

@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import stat
 import tempfile
 import uuid
 from contextlib import contextmanager
@@ -111,8 +112,15 @@ class ArtifactFileMixin:
         finally:
             os.close(descriptor)
 
-    def _publish_android_input(self, staging: Path, final: Path) -> bool:
+    def _publish_input(self, staging: Path, final: Path) -> bool:
         """Publishes once or resumes an exact orphan under the store mutation guard."""
+
+        parent = self.data_dir
+        for part in final.parent.relative_to(parent).parts:
+            parent = parent / part
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+                raise CoverageStoreError("storage_conflict", "interrupted input path is unsafe")
+            parent.mkdir(exist_ok=True)
 
         if final.exists() or final.is_symlink():
             if final.is_symlink() or not final.is_dir():
@@ -147,9 +155,8 @@ class ArtifactFileMixin:
     def _verify_persisted_file(self, path: Path, size: int, digest: str, code="stored_file_corrupt") -> None:
         """Checks immutable bytes without following links and re-fsyncs recovery input."""
 
-        import stat
         try:
-            descriptor = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
+            descriptor = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(descriptor, "rb") as stream:
                 status = os.fstat(stream.fileno())
                 if not stat.S_ISREG(status.st_mode) or status.st_size != size:

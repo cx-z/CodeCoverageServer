@@ -66,7 +66,7 @@ class AnalysisStateStore:
 
     @staticmethod
     def request_in_transaction(connection, cycle_id, trigger, latest_run_id, now):
-        """Queues a generation atomically with Android input identity in the caller transaction."""
+        """Queues a generation atomically with a Build or Run in the caller transaction."""
 
         row = connection.execute(
             "SELECT * FROM cycle_analysis_states WHERE cycle_id = ?", (cycle_id,)

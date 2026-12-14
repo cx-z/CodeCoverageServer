@@ -77,10 +77,7 @@ class BuildRoutesMixin:
             idempotent_replay=duplicate,
         )
         if not duplicate and int(build["pending_runs_promoted"]) > 0:
-            self._request_analysis_safely(
-                str(build["cycle_id"]), "pending_runs_promoted",
-                persisted=build["manifest"].get("schema_version") == 2
-            )
+            self._notify_persisted_analysis_safely(str(build["cycle_id"]), "pending_runs_promoted")
         self._send_json(
             HTTPStatus.OK if duplicate else HTTPStatus.CREATED,
             {

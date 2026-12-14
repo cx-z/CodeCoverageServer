@@ -307,9 +307,13 @@ class CycleAnalysisOrchestrator:
                 self._validate_selected_files({"selected_builds": [{"build": build, "runs": runs}]})
                 result = self.single_build_analyzer.analyze(str(build["cycle_id"]), str(build["id"]),
                                                            [str(run["id"]) for run in runs])
-                reference = self.build_evidence_store.publish(str(build["cycle_id"]), str(build["id"]), result.output_directory)
+                reference = self.build_evidence_store.publish(
+                    str(build["cycle_id"]), str(build["id"]), result.output_directory,
+                    database_path=self.configuration.database_path,
+                )
                 records.append({"build_id": build["id"], "input_set_sha256": reference["input_set_sha256"], "status": "complete"})
-            except (SingleBuildAnalysisError, CycleAnalysisOrchestrationError, RetainedEvidenceError, ValueError, OSError) as error:
+            except (SingleBuildAnalysisError, CycleAnalysisOrchestrationError, RetainedEvidenceError,
+                    ValueError, OSError, sqlite3.Error) as error:
                 records.append({"build_id": build["id"], "status": "failed", "error": getattr(error, "code", "evidence_publication_failed")})
         self._write_json(staging_dir / "independent-builds.json", {"schema_version": 1, "builds": records})
 

@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Dict, Iterator, List, Mapping, Optional, Tuple
@@ -17,6 +17,17 @@ from typing import BinaryIO, Dict, Iterator, List, Mapping, Optional, Tuple
 from ioscoverage.integrations.xcode_artifacts import ArtifactValidationError
 from ioscoverage.integrations.git_repository import GitRepositoryError
 from ioscoverage.storage.common import *
+
+
+@contextmanager
+def sqlite_write_lock(database_path: Path) -> Iterator[None]:
+    """Orders a filesystem publication with write transactions on the runtime database."""
+
+    uri = Path(database_path).resolve().as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=10)) as connection:
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            yield
 
 
 class DatabaseMixin:

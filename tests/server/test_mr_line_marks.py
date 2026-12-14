@@ -1,8 +1,15 @@
 """Cycle line marks through HTTP, SQLite, fixed Git and verified evidence."""
 import copy
+from contextlib import ExitStack
 import hashlib
+import http.client
+import io
+import json
 import logging
+import select
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -15,12 +22,17 @@ from unittest.mock import patch
 from ioscoverage.analysis.mr_presentation import counts, exclude_snapshot_non_executable
 from ioscoverage.integrations.git_repository import GitRepositoryError
 from ioscoverage.runtime import RuntimePaths
+from ioscoverage.storage.build_evidence import BuildEvidenceStore
+from ioscoverage.storage.coverage_store import CoverageStore
 from ioscoverage.storage.reports import CoverageReportError
 from ioscoverage.server.bootstrap import create_server
 from ioscoverage.server.mr_mark_observer import RECOVERY_BATCH_SIZE
 from ioscoverage.server.repository_sync import RepositorySyncService
 from tests.analysis import test_mr_presentation as git_fixtures
-from tests.helpers import project_registry
+from tests.helpers import project_registry, success_document
+from tests.server.test_automatic_analysis import (
+    FakeArtifactValidator, build_fixture, multipart, run_metadata,
+)
 from tests.server import test_gitlab_coverage_resolver as gitlab_fixtures
 from tests.server import test_multi_user_auth as http_fixtures
 
@@ -206,6 +218,67 @@ class MRLineMarksHTTPTests(unittest.TestCase):
         self.write(self.action(self.view(), annotation=mark), 409)
         self.assertEqual(self.detail(self.view())["lines"][0]["marked_unreachable"], new)
         self.assertEqual(original, self.strict)
+
+    def test_queued_run_allows_mark_and_revoke_until_formal_success_changes(self):
+        initial = self.view()
+        store = self.server.config.coverage_store
+        manifest, files = build_fixture(self.cycle_id, self.miss["build_id"])
+        manifest.update(git_sha=self.git.a, target_sha_at_build=self.git.base, merge_base_sha=self.git.base)
+        streams = {role: (name, io.BytesIO(raw)) for role, (name, raw) in files.items()}
+        with ExitStack() as fixtures:
+            fixtures.enter_context(patch.object(store, "get_build", CoverageStore.get_build.__get__(store)))
+            fixtures.enter_context(patch.object(store, "artifact_validator", FakeArtifactValidator()))
+            store.register_build(manifest, streams, 1024)
+
+        metadata = run_metadata(self.cycle_id, manifest["build_id"])
+        profile = b"fixture"
+        body, content_type = multipart(
+            {"metadata": json.dumps(metadata), "sha256": hashlib.sha256(profile).hexdigest()},
+            {"profile": (metadata["run_id"] + ".profraw", profile)},
+        )
+        with self.subTest("queue a real upload with the worker disabled"):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+            try:
+                connection.request("POST", "/api/v1/runs", body, {
+                    "Authorization": "Bearer " + self.operator, "Content-Type": content_type,
+                })
+                response = connection.getresponse()
+                self.assertEqual(response.status, 201, response.read())
+            finally:
+                connection.close()
+
+        def revision():
+            with sqlite3.connect(self.runtime.database) as database:
+                return database.execute(
+                    "SELECT revision FROM mr_mark_state WHERE cycle_id=?", (self.cycle_id,),
+                ).fetchone()[0]
+
+        states = self.server.config.analysis_state_store
+        queued = states.get_state(self.cycle_id)
+        first_revision = revision()
+        self.assertEqual((queued["status"], queued["requested_generation"], queued["latest_success_generation"]),
+                         ("queued", 2, 1))
+        mark = self.write(self.action(initial))["annotation_id"]
+        self.assertEqual(revision(), first_revision + 1)
+        marked = self.view()
+        line = self.detail(marked)["lines"][0]
+        self.assertEqual((line["state"], line["marked_unreachable"]), ("uncovered", mark))
+        for field in ("measurable", "uncovered", "changed_line_coverage_percent"):
+            self.assertEqual(marked["projection"]["summary"][field], initial["projection"]["summary"][field])
+        self.assertFalse(self.write(self.action(marked, annotation=mark))["marked"])
+        self.assertEqual(revision(), first_revision + 2)
+        self.assertEqual(states.get_state(self.cycle_id), queued)
+        self.assertEqual(self.view()["projection"]["summary"]["marked_unreachable"], 0)
+
+        old = self.view()
+        formal = self.report_store.get_report(self.cycle_id)
+        success = success_document()
+        success.update(orchestration_input_sha256="c" * 64, current_build_id=manifest["build_id"])
+        self.assertEqual(states.claim(self.cycle_id), 2)
+        states.complete_success(self.cycle_id, 2, success)
+        formal.update(generation=2, orchestration_input_sha256=success["orchestration_input_sha256"])
+        self.assertEqual(self.write(self.action(old), 409)["error"], "presentation_expired")
+        self.assertEqual(revision(), first_revision + 2)
 
     def test_mapping_shift_rename_scope_exit_and_worker_invalidation_survive_restart(self):
         self.evidence = [self.miss]
@@ -402,6 +475,80 @@ class MRLineMarksHTTPTests(unittest.TestCase):
         self.assertEqual((status, body["error"]), (409, "presentation_expired"))
         with sqlite3.connect(self.runtime.database) as database:
             self.assertEqual(database.execute("SELECT COUNT(*) FROM mr_line_marks").fetchone(), (0,))
+
+    def test_independent_publication_waits_for_a_mark_past_its_final_check(self):
+        references = BuildEvidenceStore(self.runtime.analysis_dir)
+        self.report_store.discover_mr_evidence_references = lambda cycle, report: references.references(cycle)
+        self.evidence = [self.miss]
+        view = self.view()
+        build_id = self.miss["build_id"]
+        staged = self.runtime.analysis_dir / "fixture"
+        staged.mkdir()
+        (staged / "completion.json").write_text("{}")
+        mark_store = self.server.config.merge_request_coverage_resolver.mark_observer.store
+        real_write = mark_store.write
+        checked = threading.Event()
+        commit = threading.Event()
+
+        def pause_after_check(*arguments):
+            def check_evidence():
+                arguments[-1]()
+                checked.set()
+                self.assertTrue(commit.wait(5))
+            return real_write(*arguments[:-1], check_evidence)
+
+        child_code = """
+import sqlite3
+import sys
+from contextlib import contextmanager
+
+from ioscoverage.storage import build_evidence
+
+db, root, cycle, build, staged = sys.argv[1:]
+take_writer_lock = build_evidence.sqlite_write_lock
+@contextmanager
+def observe_lock(path):
+    with sqlite3.connect(path, timeout=0) as connection:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error):
+                raise
+        else:
+            raise AssertionError("mark transaction did not hold the SQLite write lock")
+    print("blocked", flush=True)
+    with take_writer_lock(path):
+        yield
+build_evidence.sqlite_write_lock = observe_lock
+store = build_evidence.BuildEvidenceStore(root)
+store.validator.validate_result = lambda *args: {"inputs": {"input_set_sha256": "c" * 64}}
+store.publish(cycle, build, staged, database_path=db)
+"""
+        with patch.object(mark_store, "write", side_effect=pause_after_check), ThreadPoolExecutor(1) as pool:
+            post = pool.submit(self.request, "POST", self.url + "/mr-line-marks",
+                               self.action(view), cookie=self.cookie)
+            try:
+                self.assertTrue(checked.wait(5))
+                with subprocess.Popen(
+                    [sys.executable, "-c", child_code, str(self.runtime.database),
+                     str(self.runtime.analysis_dir), self.cycle_id, build_id, str(staged)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ) as publisher:
+                    try:
+                        self.assertTrue(select.select([publisher.stdout], [], [], 3)[0])
+                        self.assertEqual(publisher.stdout.readline().strip(), "blocked")
+                        self.assertEqual(references.references(self.cycle_id), [])
+                        with sqlite3.connect(self.runtime.database) as database:
+                            self.assertEqual(database.execute("SELECT COUNT(*) FROM mr_line_marks").fetchone(), (0,))
+                    finally:
+                        commit.set()
+                        _, error = publisher.communicate(timeout=8)
+                    self.assertEqual(publisher.returncode, 0, error)
+            finally:
+                commit.set()
+            self.assertEqual(post.result()[0], 200)
+        self.assertEqual(references.references(self.cycle_id)[0]["input_set_sha256"], "c" * 64)
+        self.assertEqual(self.write(self.action(view, line=7), 409)["error"], "presentation_expired")
 
     def test_mark_revisions_keep_the_base_warm_and_extension_has_no_mark_source_scan(self):
         load = self.report_store.get_mr_report_snapshot

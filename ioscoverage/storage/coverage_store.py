@@ -8,6 +8,7 @@ from typing import Iterator, Optional
 
 from ioscoverage.projects import ProjectRegistry, ProjectRegistryError
 from ioscoverage.integrations.xcode_artifacts import XcodeArtifactValidator
+from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.artifact_files import ArtifactFileMixin
 from ioscoverage.storage.builds import BuildStoreMixin
 from ioscoverage.storage.common import *
@@ -48,9 +49,7 @@ class CoverageStore(
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_schema()
         self._bind_project_platforms()
-        if any(item.platform == "android" for item in self.project_registry.projects):
-            from ioscoverage.storage.analysis_state import AnalysisStateStore
-            AnalysisStateStore(self.database_path)
+        self.analysis_state_store = AnalysisStateStore(self.database_path)
 
     def _bind_project_platforms(self) -> None:
         """Pins startup registry identities; historical projects cannot change platform."""

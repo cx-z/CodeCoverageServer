@@ -35,7 +35,7 @@ from ioscoverage.analysis.diff.git_diff_parser import (
     parse_name_status_z,
     parse_unified_zero_patch,
 )
-from ioscoverage.integrations.git_repository import GIT_SHA_PATTERN
+from ioscoverage.integrations.git_repository import GIT_SHA_PATTERN, fixed_diff_arguments
 from ioscoverage.analysis.single_build.analyzer import AnalysisConfiguration
 from ioscoverage.analysis.diff.analyzer import SingleBuildDiffAnalysisError, SingleBuildDiffAnalyzer
 from ioscoverage.analysis.mapping.source_region import (
@@ -361,47 +361,19 @@ class CycleCoverageAnalyzer:
         """Generates one rename-aware fixed-object diff and semantic identity."""
 
         repository = str(repository_path.resolve())
+        status_arguments, patch_arguments = fixed_diff_arguments(old_sha, new_sha, deterministic=False)
+        command = ["git", "-c", "core.quotePath=false", "-C", repository]
         status = self._run_git(
             runner,
             "git-" + label_prefix + "-status",
-            [
-                "git",
-                "-c",
-                "core.quotePath=false",
-                "-C",
-                repository,
-                "diff",
-                "--name-status",
-                "-z",
-                "--find-renames",
-                "--no-ext-diff",
-                "--no-textconv",
-                old_sha,
-                new_sha,
-                "--",
-            ],
+            command + status_arguments,
         )
         statuses = parse_name_status_z(status.stdout)
         patch_name = "git-" + label_prefix + "-diff.patch"
         self._run_git(
             runner,
             "git-" + label_prefix + "-diff",
-            [
-                "git",
-                "-c",
-                "core.quotePath=false",
-                "-C",
-                repository,
-                "diff",
-                "--unified=0",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--find-renames",
-                old_sha,
-                new_sha,
-                "--",
-            ],
+            command + patch_arguments,
             stdout_filename=patch_name,
         )
         try:

@@ -2,7 +2,7 @@
 """Strict llvm-cov export path and code-region normalization for Git lines."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -59,6 +59,7 @@ class NormalizedCoverage:
     regions_by_path: Mapping[str, Tuple[CoverageRegion, ...]]
     conflicted_paths: Mapping[str, str]
     unmapped_files: Tuple[str, ...]
+    segments_by_path: Mapping[str, list] = field(default_factory=dict)
 
     def document(self) -> Dict[str, object]:
         """Creates deterministic evidence suitable for hashing and review."""
@@ -87,6 +88,7 @@ def normalize_coverage_export(
     git_paths: Optional[Sequence[str]] = None,
     source_loader: Optional[Callable[[str], str]] = None,
     compiler_repository_names: Optional[Sequence[str]] = None,
+    *, include_segments: bool = False,
 ) -> NormalizedCoverage:
     """Maps repository-relative or legacy absolute names against fixed Git."""
 
@@ -250,6 +252,7 @@ def normalize_coverage_export(
         },
         conflicted_paths=dict(sorted(conflicts.items())),
         unmapped_files=tuple(sorted(unmapped)),
+        segments_by_path=file_segments if include_segments else {},
     )
 
 

@@ -508,6 +508,44 @@ class MRLineMarksHTTPTests(unittest.TestCase):
         self.assertEqual(complete["projection"]["summary"]["marked_unreachable"], 0)
         self.assertEqual(complete["projection"]["summary"]["partially_covered"], 0)
 
+    def test_llvm_segment_zero_correction_expires_legacy_partial_mark_view(self):
+        """Uses effective counts through HTTP after retaining the old region-only partials."""
+
+        raw = copy.deepcopy(self.miss)
+        data = raw["payload"]["data"][0]
+        end_column = len(self.git.original.splitlines()[-1]) + 1
+        data["functions"][0]["regions"] = [
+            [1, 1, 13, end_column, 2, 0, 0, 0], [1, 1, 3, end_column, 0, 0, 0, 0]]
+        self.strict = dict(files=[], summary=counts([], coverage_available=True), details={})
+        self.evidence = [raw]
+        self.report_store.discover_mr_evidence_references = lambda cycle, report: [
+            {key: entry[key] for key in ("build_id", "input_set_sha256", "export_sha256")}
+            for entry in self.evidence]
+        legacy = self.view()
+        self.assertEqual(legacy["projection"]["summary"]["partially_covered"], 3)
+        self.assertTrue(all(row.get("partially_covered") for row in self.detail(legacy)["lines"][:3]))
+
+        corrected = copy.deepcopy(raw)
+        corrected["export_sha256"] = "d" * 64
+        corrected["payload"]["data"][0]["files"][0]["segments"] = [
+            [1, 1, 0, True, True, False], [2, 1, 2, True, True, False],
+            [2, 7, 0, True, True, False], [4, 1, 2, True, True, False],
+            [13, end_column, 0, False, False, False]]
+        self.evidence = [corrected]
+        latest = self.view()
+        rows = self.detail(latest)["lines"]
+        self.assertEqual([row["state"] for row in rows[:4]],
+                         ["uncovered", "uncovered", "uncovered", "covered"])
+        self.assertEqual([bool(row.get("can_mark_unreachable")) for row in rows[:4]],
+                         [True, False, True, False])
+        self.assertEqual([bool(row.get("partially_covered")) for row in rows[:4]],
+                         [False, True, False, False])
+        self.assertEqual(latest["projection"]["summary"]["partially_covered"], 1)
+        self.assertEqual(latest["projection"]["summary"]["uncovered"], 3)
+        self.assertEqual(self.write(self.action(legacy), 409)["error"], "presentation_expired")
+        self.assertEqual(self.write(self.action(latest, line=2), 400)["error"], "line_not_markable")
+        self.assertTrue(self.write(self.action(latest))["annotation_id"])
+
     def test_new_mark_and_revoke_win_when_pending_old_identity_catches_up(self):
         original = self.write(self.action(self.view()))["annotation_id"]
         head = self.git.commit({self.path: self.git.original + "another_call()\n"})

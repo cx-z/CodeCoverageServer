@@ -33,7 +33,7 @@ from ioscoverage.analysis.diff.git_diff_parser import (
     parse_name_status_z,
     parse_unified_zero_patch,
 )
-from ioscoverage.integrations.git_repository import GIT_SHA_PATTERN
+from ioscoverage.integrations.git_repository import GIT_SHA_PATTERN, fixed_diff_arguments
 from ioscoverage.analysis.single_build.analyzer import AnalysisConfiguration
 from ioscoverage.storage.retained_evidence import RetainedBuildEvidenceStore
 
@@ -499,46 +499,18 @@ class SingleBuildDiffAnalyzer:
         repository = str(repository_path.resolve())
         base = str(build["merge_base_sha"])
         head = str(build["git_sha"])
+        status_arguments, patch_arguments = fixed_diff_arguments(base, head, deterministic=False)
+        command = ["git", "-c", "core.quotePath=false", "-C", repository]
         status_result = self._run_git(
             runner,
             "git-name-status",
-            [
-                "git",
-                "-c",
-                "core.quotePath=false",
-                "-C",
-                repository,
-                "diff",
-                "--name-status",
-                "-z",
-                "--find-renames",
-                "--no-ext-diff",
-                "--no-textconv",
-                base,
-                head,
-                "--",
-            ],
+            command + status_arguments,
         )
         statuses = parse_name_status_z(status_result.stdout)
         self._run_git(
             runner,
             "git-diff",
-            [
-                "git",
-                "-c",
-                "core.quotePath=false",
-                "-C",
-                repository,
-                "diff",
-                "--unified=0",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--find-renames",
-                base,
-                head,
-                "--",
-            ],
+            command + patch_arguments,
             stdout_filename="git-diff.patch",
         )
         patch_path = runner.evidence_dir / "git-diff.patch"

@@ -5,13 +5,36 @@ import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
-from typing import List
+from typing import List, Tuple
 
 from ioscoverage.lifecycle.runtime_lock import inherited_runtime_lock_descriptors
 
 
 GIT_SHA_PATTERN = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 GIT_COMMAND_TIMEOUT_SECONDS = 10
+
+
+def fixed_diff_arguments(
+    old_sha: str, new_sha: str, *, deterministic: bool
+) -> Tuple[List[str], List[str]]:
+    """Builds status/patch argv while preserving each caller's existing diff policy.
+
+    Callers own fixed-SHA validation, global Git options, execution and diagnostics.
+    Formal iOS reports retain Git defaults; shared readers pin Myers and disable
+    the indent heuristic. Each invocation returns fresh, caller-owned lists.
+    """
+
+    safety = ["--no-ext-diff", "--no-textconv"]
+    if deterministic:
+        common = ["diff", *safety, "--find-renames",
+                  "--no-indent-heuristic", "--diff-algorithm=myers"]
+        status = common + ["--name-status", "-z"]
+        patch = common + ["--unified=0", "--no-color"]
+    else:
+        status = ["diff", "--name-status", "-z", "--find-renames", *safety]
+        patch = ["diff", "--unified=0", "--no-color", *safety, "--find-renames"]
+    suffix = [old_sha, new_sha, "--"]
+    return status + suffix, patch + suffix
 
 
 class GitRepositoryError(Exception):
@@ -130,10 +153,10 @@ class GitRepository:
 
         if any(not GIT_SHA_PATTERN.fullmatch(sha) for sha in (old_sha, new_sha)):
             raise GitRepositoryError("invalid_git_sha", "commits must be full SHAs")
-        common = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
-                  "--find-renames", "--no-indent-heuristic", "--diff-algorithm=myers"]
-        status = self._run(common + ["--name-status", "-z", old_sha, new_sha, "--"]).stdout
-        patch = self._run(common + ["--unified=0", "--no-color", old_sha, new_sha, "--"]).stdout
+        status_arguments, patch_arguments = fixed_diff_arguments(old_sha, new_sha, deterministic=True)
+        common = ["-c", "core.quotePath=false"]
+        status = self._run(common + status_arguments).stdout
+        patch = self._run(common + patch_arguments).stdout
         return status, patch
 
     def _run(

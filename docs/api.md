@@ -555,6 +555,8 @@ GET /api/v1/cycles/<cycle_id>/mr-presentation?page_version=<id>&presentation_id=
 Cycle GET 入口在 MR 有效但尚无成功构建报告时，可返回 `status: "diff_only"`、`report: null`、`build_count`、`notice` 和已验证的不可变 `projection/presentation_id/page_version`。此时复用固定 Git 投影但不提供任何构建证据；已知不可插桩文件为 `not_measurable`，其他可读变更行无命中证据，覆盖率为 null。浏览器提示“尚无构建包”或“尚无成功构建报告”，文件详情仍携带签发的同一组身份。正式 `/report` 继续返回 `report_not_available`；扩展 POST 的 schema 1/2 仍要求成功报告，不受此 Cycle 页面能力扩展影响。
 
 Cycle 当前 MR 的 `projection.summary.partially_covered` 是整数，统计具有适用命中证据且仍为 `uncovered` 的行。网页在 Uncovered 卡片显示此子计数，行详情显示「部分覆盖」，「只看未覆盖代码」包含该行。部分覆盖行没有新增人工不可达的资格。覆盖率仍按 `covered / (covered + uncovered)` 计算。
+iOS 的逐行投影使用有效 LLVM 计数校正外层区域产生的旧部分命中。已证实的整行零命中仍为 `uncovered`，并按现有条件确定人工标注资格。旧精简 `partial` 在缺少重算证据时沿用。 [iOS MR 逐行覆盖判定](ios_mr_llvm_line_counts.md)
+
 
 ### 当前 MR 行的不可达（人工）标注
 

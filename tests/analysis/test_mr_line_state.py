@@ -126,6 +126,90 @@ class MRLineStateTests(unittest.TestCase):
         union, _ = self.view(head, "llvm", [older, current])
         self.assertEqual(line_signature(union, "File.swift")[2], ("uncovered", True, False))
 
+    def test_llvm_segments_replace_only_recomputable_legacy_partials(self):
+        path = "File.swift"
+        source = ("func parse(_ hasData: Bool) -> Int? {\n"
+                  "    guard hasData else {\n"
+                  "        reportMissingData()\n"
+                  "        return nil\n"
+                  "    }\n"
+                  "    return 42\n"
+                  "}\n")
+        sha = self.git.commit({path: source})
+        legacy = self.git.make_evidence(sha, source)
+        data = legacy["payload"]["data"][0]
+        data["functions"][0]["regions"] = [
+            [1, 37, 7, 2, 2, 0, 0, 0], [2, 24, 5, 6, 0, 0, 0, 0],
+            [5, 6, 6, 14, 2, 0, 0, 0],
+        ]
+        legacy_view, _ = self.view(sha, "llvm", [legacy])
+        self.assertEqual(line_signature(legacy_view, path)[4], ("uncovered", True, False))
+        compact_only, _ = self.view(sha, "llvm")
+        self.assertEqual(line_signature(compact_only, path)[4], ("uncovered", True, False))
+
+        origin = {key: legacy[key] for key in ("build_id", "input_set_sha256")}
+        formal_lines = [
+            dict(new_line_number=number, source_text=source.splitlines()[number - 1], state="uncovered",
+                 regions=[dict(covered=True, count=2, source=origin), dict(covered=False, count=0)])
+            for number in (2, 3, 4)
+        ]
+        published = dict(build_id=legacy["build_id"], details={
+            "file": dict(file=dict(repo_relative_path=path), lines=formal_lines)})
+        raw = copy.deepcopy(legacy)
+        raw["payload"]["data"][0]["files"][0]["segments"] = [
+            [1, 37, 2, True, True, False], [2, 24, 0, True, True, False],
+            [5, 6, 2, True, True, False], [6, 14, 2, True, False, False],
+            [7, 2, 0, False, False, False],
+        ]
+        corrected, batch = self.view(sha, "llvm", [raw], published)
+        signature = line_signature(corrected, path)
+        self.assertEqual([signature[i] for i in (2, 3, 4, 6)], [
+            ("uncovered", True, False), ("uncovered", False, True),
+            ("uncovered", False, True), ("covered", False, False),
+        ])
+        self.assertEqual(set().union(*batch.pending.values()),
+                         {(2, "llvm_partial"), (3, "llvm_zero"), (4, "llvm_zero")})
+        restarted, reopened = self.view(sha, "llvm", [raw], published)
+        self.assertEqual(line_signature(restarted, path), signature)
+        self.assertFalse(reopened.pending)
+        compact_corrected, _ = self.view(sha, "llvm")
+        self.assertEqual(line_signature(compact_corrected, path), signature)
+
+        unmatched_formal = copy.deepcopy(published)
+        unmatched_formal["details"]["file"]["lines"][2]["regions"][0]["source"]["input_set_sha256"] = "d" * 64
+        fallback, _ = self.view(sha, "llvm", [raw], unmatched_formal, publish=False)
+        self.assertEqual(line_signature(fallback, path)[4], ("uncovered", True, False))
+
+        # Another Build at the same Git SHA has its own independent actual hit.
+        other = self.git.make_evidence(sha, source)
+        other["payload"] = copy.deepcopy(raw["payload"])
+        other_data = other["payload"]["data"][0]
+        other_data["files"][0]["segments"].insert(2, [4, 9, 1, True, True, False])
+        other_data["functions"][0]["regions"].append([4, 9, 4, 19, 1, 0, 0, 0])
+        combined, _ = self.view(sha, "llvm", [raw, other], published)
+        self.assertEqual(line_signature(combined, path)[4], ("uncovered", True, False))
+        persisted_partial, _ = self.view(sha, "llvm")
+        self.assertEqual(line_signature(persisted_partial, path)[4], ("uncovered", True, False))
+        other_data["files"][0]["segments"][1][2] = 1
+        other_data["functions"][0]["regions"][1][4] = 1
+        complete, _ = self.view(sha, "llvm", [raw, other], published)
+        self.assertEqual(line_signature(complete, path)[4], ("covered", False, False))
+
+    def test_llvm_segments_respect_byte_columns_and_gap_restore(self):
+        from ioscoverage.analysis.mapping.llvm_line_counts import effective_line_counts
+
+        source = ["  gap", "  ä();", "  return nil", "  test else {"]
+        segments = [
+            [1, 3, 8, True, True, False], [1, 6, 8, True, False, True],
+            [2, 3, 0, True, True, False], [2, 7, 8, True, False, False],
+            [3, 1, 0, True, True, False], [4, 1, 8, True, True, False],
+            [4, 13, 0, True, True, False],
+        ]
+        self.assertEqual(effective_line_counts(segments, source, {2, 3, 4}),
+                         {2: (False, True), 3: (False, True), 4: (True, True)})
+        segments[3][1] = 9  # beyond the last byte and legal end column
+        self.assertEqual(effective_line_counts(segments, source, {2, 3, 4}), {})
+
     def test_llvm_uninstrumented_build_file_keeps_its_denominator_exclusion(self):
         path = "test_driver.py"
         source = "check_first()\ncheck_second()\n"

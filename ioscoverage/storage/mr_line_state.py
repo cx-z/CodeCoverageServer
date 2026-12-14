@@ -15,7 +15,9 @@ from ioscoverage.integrations.git_repository import GIT_SHA_PATTERN
 from ioscoverage.storage.database import sqlite_write_lock
 
 POLICY = "mr-line-state/1"
+LLVM_POLICY = "mr-line-state/2"
 FACTS = frozenset(("covered", "partial", "measured", "excluded"))
+LLVM_FACTS = FACTS | {"llvm_partial", "llvm_zero"}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_BYTES = 16 * 1024 * 1024
 
@@ -88,10 +90,13 @@ class MRLineState:
         identity = document["identity"]
         if not isinstance(identity, dict) or not isinstance(identity["policy"], str):
             raise _BatchRejected("invalid_format")
-        if identity["policy"] != POLICY:
+        policy = identity["policy"]
+        llvm = self.identity["engine"] == "llvm" and policy == LLVM_POLICY
+        if policy != POLICY and not llvm:
             raise _BatchRejected("unsupported_policy")
-        if identity != self.identity:
+        if identity != {**self.identity, "policy": policy}:
             raise _BatchRejected("identity")
+        allowed_facts = LLVM_FACTS if llvm else FACTS
         entries = [(tuple(entry["anchor"]), set(map(tuple, entry["rows"])))
                    for entry in document["files"]]
         for anchor, rows in entries:
@@ -101,7 +106,7 @@ class MRLineState:
                     or PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts
                     or any(char in path for char in "\x00\n\r\t\\")
                     or not all(isinstance(value, str) for value in (scope, root, module))
-                    or any(type(line) is not int or line < 1 or fact not in FACTS for line, fact in rows)):
+                    or any(type(line) is not int or line < 1 or fact not in allowed_facts for line, fact in rows)):
                 raise _BatchRejected("invalid_format")
         return entries
 
@@ -117,7 +122,9 @@ class MRLineState:
             return ()
         files = [{"anchor": anchor, "rows": sorted(rows)}
                  for anchor, rows in sorted(self.pending.items())]
-        raw = json.dumps({"identity": self.identity, "files": files},
+        policy = LLVM_POLICY if any(fact not in FACTS for rows in self.pending.values()
+                                    for _, fact in rows) else POLICY
+        raw = json.dumps({"identity": {**self.identity, "policy": policy}, "files": files},
                          sort_keys=True, separators=(",", ":")).encode()
         if len(raw) > MAX_BYTES:
             raise ValueError("MR line state batch exceeds size limit")

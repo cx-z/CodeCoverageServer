@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 import uuid
+from dataclasses import asdict
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 from unittest.mock import patch
@@ -32,6 +33,227 @@ from ioscoverage.analysis.diff.analyzer import (
     SingleBuildDiffAnalyzer,
 )
 from ioscoverage.storage.retained_evidence import RetainedBuildEvidenceStore
+from ioscoverage.analysis.command_runner import EvidenceCommandRunner
+from ioscoverage.analysis.cumulative.analyzer import CycleCoverageAnalysisError, CycleCoverageAnalyzer
+from ioscoverage.analysis.android.analyzer import AndroidCycleAnalyzer
+from ioscoverage.analysis.mapping.mr_file_identity import fixed_diff
+from ioscoverage.analysis.mapping.source_region import build_file_line_mapping
+from ioscoverage.analysis.diff.git_diff_parser import normalized_diff_document
+from ioscoverage.integrations.git_repository import GitRepository, GitRepositoryError
+
+
+class FixedGitDiffEntryTests(unittest.TestCase):
+    """Compares real entry points against their original Git parameter combinations."""
+
+    def setUp(self):
+        """Freezes one pair of commits containing coordinate and file-identity cases."""
+
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.repository = self.root / "repository"
+        self.repository.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Coverage Test")
+        self.git("config", "user.email", "coverage@example.test")
+        self.git("config", "diff.indentHeuristic", "true")
+        self.git("config", "diff.algorithm", "myers")
+        before = ["    }", "}", "if (ok) {", "    }", "return;", "}", "    }", "if (ok) {"]
+        self.before = {
+            "Repeated.swift": "\n".join(before) + "\n",
+            "Deleted.swift": "deleteThis();\n",
+            "Pure.swift": "pureRename();\n" * 12,
+            "Edited.swift": "uniqueEditedRename();\n" * 12,
+            "CompetingOne.swift": "competingRename();\n" * 12,
+            "CompetingTwo.swift": "competingRename();\n" * 12,
+            "空 格.swift": "oldCall();\nretainedCall();\n",
+            "Image.png": "old\0binary",
+        }
+        self.write_files(self.before)
+        self.old = self.commit()
+        self.after = {
+            "Repeated.swift": "\n".join(before[:7] + ["}", "    }"] + before[7:]) + "\n",
+            "Added.swift": "addedUniqueCall();\n",
+            "PureRenamed.swift": self.before["Pure.swift"],
+            "EditedRenamed.swift": self.before["Edited.swift"] + "editedCall();\n",
+            "CompetingNewOne.swift": self.before["CompetingOne.swift"],
+            "CompetingNewTwo.swift": self.before["CompetingTwo.swift"],
+            "空 格.swift": "newCall();\nretainedCall();\n",
+            "Image.png": "new\0binary",
+        }
+        for path in self.before:
+            (self.repository / path).unlink()
+        self.write_files(self.after)
+        self.new = self.commit()
+        self.configuration = AnalysisConfiguration(
+            database_path=self.root / "instance" / "coverage.sqlite3",
+            data_dir=self.root / "data",
+            analysis_root=self.root / "analysis" / "single-build",
+            repository_path=self.repository,
+        )
+
+    def git(self, *arguments):
+        """Runs Git against the isolated fixture without shell expansion."""
+
+        return subprocess.check_output(["git", "-C", str(self.repository), *arguments], text=True).strip()
+
+    def write_files(self, files):
+        """Writes exact LF fixture bytes, including one binary file."""
+
+        for path, source in files.items():
+            (self.repository / path).write_bytes(source.encode("utf-8"))
+
+    def commit(self):
+        """Commits all fixture changes and returns a full fixed SHA."""
+
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixed diff fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def legacy_diff(self, deterministic):
+        """Executes the pre-refactor argv independently of the shared constructor."""
+
+        prefix = ["git", "-c", "core.quotePath=false", "-C", str(self.repository), "diff"]
+        if deterministic:
+            common = prefix + ["--no-ext-diff", "--no-textconv", "--find-renames",
+                               "--no-indent-heuristic", "--diff-algorithm=myers"]
+            status = common + ["--name-status", "-z"]
+            patch_args = common + ["--unified=0", "--no-color"]
+        else:
+            status = prefix + ["--name-status", "-z", "--find-renames", "--no-ext-diff", "--no-textconv"]
+            patch_args = prefix + ["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames"]
+        suffix = [self.old, self.new, "--"]
+        status_text = subprocess.check_output(status + suffix, text=True)
+        patch_text = subprocess.check_output(patch_args + suffix, text=True)
+        return parse_unified_zero_patch(patch_text, parse_name_status_z(status_text)), patch_text
+
+    def entry_snapshot(self):
+        """Reads all consumers with fresh diagnostic directories and returns comparable facts."""
+
+        repository = GitRepository(self.repository)
+        single = SingleBuildDiffAnalyzer(self.configuration)
+        cycle = CycleCoverageAnalyzer(self.configuration)
+        manifest = dict(merge_base_sha=self.old, git_sha=self.new, build_id="fixture")
+        result = {}
+        for label in ("single", "current", "history-0001"):
+            directory = self.root / label
+            directory.mkdir()
+            runner = EvidenceCommandRunner(directory, self.configuration.developer_dir)
+            if label == "single":
+                files = single._generate_git_diff(runner, manifest, self.repository)
+                semantic = single._json_sha256(normalized_diff_document(files))
+                patch_name = "git-diff.patch"
+            else:
+                files, semantic = cycle._git_diff(runner, label, self.old, self.new, self.repository)
+                patch_name = "git-" + label + "-diff.patch"
+            expected, expected_patch = self.legacy_diff(False)
+            self.assertEqual(files, expected)
+            self.assertEqual((directory / patch_name).read_text(), expected_patch)
+            self.assertEqual(semantic, cycle._json_sha256(normalized_diff_document(expected)))
+            result[label] = dict(files=[asdict(item) for item in files], semantic=semantic,
+                patch=expected_patch, commands=[dict(label=row["label"], stdout=row["stdout"],
+                    arguments=["<repository>" if arg == str(self.repository) else arg for arg in row["arguments"]])
+                    for row in runner.records])
+        with patch.object(repository, "_run", wraps=repository._run) as run:
+            status, patch_text = repository.diff_text(self.old, self.new)
+        shared_commands = [call.args[0] for call in run.call_args_list]
+        common = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
+                  "--find-renames", "--no-indent-heuristic", "--diff-algorithm=myers"]
+        self.assertEqual(shared_commands, [
+            common + ["--name-status", "-z", self.old, self.new, "--"],
+            common + ["--unified=0", "--no-color", self.old, self.new, "--"]])
+        shared = parse_unified_zero_patch(patch_text, parse_name_status_z(status))
+        expected, expected_patch = self.legacy_diff(True)
+        self.assertEqual(shared, expected)
+        self.assertEqual(patch_text, expected_patch)
+        self.assertEqual(fixed_diff(repository, self.old, self.new), expected)
+        result["shared"] = dict(files=[asdict(item) for item in shared], patch=patch_text,
+                                commands=shared_commands)
+        result["mr"] = result["shared"]
+        bundle = {"source-index.json": json.dumps(dict(roots=[dict(source_root_id="main", kind="main")])).encode()}
+        evidence = [dict(source_root_id="main", path=item.new_path, line=number,
+                         state="uncovered", covered=0, missed=1)
+                    for item in expected for number in item.changed_new_lines]
+        lines, totals, per_file = AndroidCycleAnalyzer(self.configuration)._diff(
+            repository, manifest, bundle, evidence, "a" * 64)
+        self.assertEqual([(row["repo_relative_path"], row["new_line_number"]) for row in lines],
+                         [(item.new_path, number) for item in expected for number in item.changed_new_lines])
+        result["android"] = dict(lines=lines, totals=totals, per_file=per_file)
+        for label, files in (("single", self.legacy_diff(False)[0]), ("shared", shared)):
+            result[label]["mappings"] = [asdict(build_file_line_mapping(
+                item.new_path, self.before.get(item.old_path), self.after[item.new_path], item))
+                for item in files if item.new_path]
+        return result
+
+    def test_fixed_commit_entries_preserve_their_coordinate_and_identity_baselines(self):
+        """Checks repeated rows, add/delete, binary and all rename hunk coordinates."""
+
+        snapshot = self.entry_snapshot()
+        for label, expected in (("single", [6, 7]), ("current", [6, 7]),
+                                ("history-0001", [6, 7]), ("shared", [8, 9]), ("mr", [8, 9])):
+            with self.subTest(entry=label):
+                files = snapshot[label]["files"]
+                repeated = next(item for item in files if item["new_path"] == "Repeated.swift")
+                self.assertEqual(list(repeated["changed_new_lines"]), expected)
+                self.assertEqual({item["status"] for item in files}, {"A", "D", "M", "R"})
+                self.assertTrue(next(item for item in files if item["new_path"] == "Image.png")["binary"])
+                for path in ("PureRenamed.swift", "EditedRenamed.swift"):
+                    self.assertEqual(next(item for item in files if item["new_path"] == path)["status"], "R")
+        self.assertEqual([row["new_line_number"] for row in snapshot["android"]["lines"]
+                          if row["repo_relative_path"] == "Repeated.swift"], [8, 9])
+
+    def test_formal_runners_preserve_patch_read_and_command_errors(self):
+        """Keeps safe errors and independent diagnostic patch files at both formal entry points."""
+
+        single = SingleBuildDiffAnalyzer(self.configuration)
+        cycle = CycleCoverageAnalyzer(self.configuration)
+        for entry, error_type in (("single", SingleBuildDiffAnalysisError),
+                                  ("current", CycleCoverageAnalysisError),
+                                  ("history-01", CycleCoverageAnalysisError)):
+            for fault in ("status_failure", "patch_failure", "stderr", "invalid_utf8", "missing_patch"):
+                with self.subTest(entry=entry, fault=fault):
+                    directory = self.root / (entry + "-" + fault)
+                    directory.mkdir()
+                    runner = EvidenceCommandRunner(directory, self.configuration.developer_dir)
+                    original_run = runner.run
+
+                    def run(label, arguments, stdout_filename=None):
+                        """Injects one failure after the normal runner records its evidence."""
+
+                        result = original_run(label, arguments, stdout_filename)
+                        is_patch = stdout_filename is not None
+                        if (fault == "status_failure" and not is_patch) or (fault == "patch_failure" and is_patch):
+                            return subprocess.CompletedProcess(arguments, 1, stdout=result.stdout, stderr="")
+                        if fault == "stderr":
+                            return subprocess.CompletedProcess(arguments, 0, stdout=result.stdout, stderr="warning")
+                        if is_patch and fault == "invalid_utf8":
+                            (directory / stdout_filename).write_bytes(b"\xff")
+                        if is_patch and fault == "missing_patch":
+                            (directory / stdout_filename).unlink()
+                        return result
+
+                    with patch.object(runner, "run", side_effect=run), self.assertRaises(error_type) as raised:
+                        if entry == "single":
+                            single._generate_git_diff(runner, dict(merge_base_sha=self.old, git_sha=self.new),
+                                                      self.repository)
+                        else:
+                            cycle._git_diff(runner, entry, self.old, self.new, self.repository)
+                    expected = "git_diff_invalid" if fault in ("invalid_utf8", "missing_patch") else (
+                        "git_stderr_not_empty" if fault == "stderr" else "git_command_failed")
+                    self.assertEqual(raised.exception.code, expected)
+                    if expected != "git_diff_invalid":
+                        self.assertIn(runner.records[-1]["label"], raised.exception.message)
+
+    def test_shared_reader_rejects_revision_expressions_before_execution(self):
+        """Preserves full-SHA validation at the public fixed-diff boundary."""
+
+        repository = GitRepository(self.repository)
+        for old, new in (("HEAD", self.new), (self.old, "--stat"), ("a" * 39, self.new)):
+            with self.subTest(old=old, new=new), patch.object(repository, "_run") as run:
+                with self.assertRaises(GitRepositoryError) as raised:
+                    repository.diff_text(old, new)
+                self.assertEqual(raised.exception.code, "invalid_git_sha")
+                run.assert_not_called()
 
 
 class FakeGitController:

@@ -481,7 +481,7 @@ class MergeRequestCoverageResolver:
     @staticmethod
     def _mr_projection_input(scope, cycle_id, diff, report, independent, retained):
         """Binds the formal result, independent inputs and compact line-state revision."""
-        identity = {"version": "mr-lines/25", "scope": scope, "cycle_id": cycle_id, "diff": diff,
+        identity = {"version": "mr-lines/26", "scope": scope, "cycle_id": cycle_id, "diff": diff,
                     "generation": report["generation"], "build_id": report["current_build_id"],
                     "orchestration": report["orchestration_input_sha256"], "inputs": report["cycle_input_set_sha256"],
                     "independent_evidence": independent, "retained": retained}

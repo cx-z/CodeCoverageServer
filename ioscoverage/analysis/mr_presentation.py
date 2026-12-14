@@ -14,6 +14,7 @@ from ioscoverage.analysis.mapping.coverage_export import (
 from ioscoverage.analysis.mapping.source_region import (
     SourceRegionMappingError, build_file_line_mapping, select_file_diff,
 )
+from ioscoverage.analysis.mapping.llvm_line_counts import effective_line_counts
 from ioscoverage.analysis.mapping.mr_file_identity import fixed_diff, unique_rename
 from ioscoverage.analysis.mapping.mr_lines import verified_line_mapping
 from ioscoverage.analysis.mapping.file_classification import is_non_instrumented_file
@@ -47,7 +48,7 @@ def decide_line(options, exclusion=None):
     hit = max((option for option in options if option["state"] == "covered"),
               key=lambda option: option.get("coverage_source") == "current_build", default=None)
     if hit is not None:
-        return hit
+        return {key: value for key, value in hit.items() if key != "formal_regions"}
     facts = {confirmed_fact(option) for option in options}
     if "partial" in facts:
         return dict(state="uncovered", partially_covered=True, reason="no_applicable_complete_hit")
@@ -254,7 +255,7 @@ class MergeRequestPresentation:
                     lambda label, args: self.repository._run(args[3:]),
                     self.repository.path, sha, "mr")
                 coverage = normalize_coverage_export(item["payload"], self.repository.path, paths, source,
-                    self.definition.compiler_repository_names or (self.repository.path.name,))
+                    self.definition.compiler_repository_names or (self.repository.path.name,), include_segments=True)
                 prepared.append({"build": build, "item": item, "coverage": coverage, "source": source,
                                  "current_build": current_build,
                                  "target_sha": diff["head_sha"], "diff": self._diff(sha, diff["head_sha"])})
@@ -293,13 +294,20 @@ class MergeRequestPresentation:
                 excluded = non_executable_lines(path, current)
                 decisions = [] if non_instrumented else [
                     self._file_evidence(path, current, entry) for entry in (*prepared, *retained)]
+                for mapped in decisions:
+                    if mapped is not None and "coverage" in mapped:
+                        coverage, old_path = mapped["coverage"], mapped["path"]
+                        wanted = {mapped["mapping"][number] for number in changed.changed_new_lines
+                                  if number not in excluded and number in mapped["mapping"]}
+                        mapped["effective_counts"] = effective_line_counts(
+                            coverage.segments_by_path.get(old_path), mapped["old"], wanted)
                 for number in changed.changed_new_lines:
                     if not 0 < number <= len(current_lines):
                         self.retryable = True
                         lines.append(dict(new_line_number=number, state="unknown", coverage_source="none",
                                           regions=[], reason="current_line_out_of_range"))
                         continue
-                    options = [self._line_evidence(number, mapped) for mapped in decisions]
+                    options = self._line_options(number, decisions)
                     exclusion = "non_instrumented_file_type" if non_instrumented else excluded.get(number)
                     if (exclusion and PurePosixPath(path).suffix in JVM_SUFFIXES and
                             any(confirmed_fact(option) in ("covered", "partial", "measured") for option in options)):
@@ -344,7 +352,7 @@ class MergeRequestPresentation:
         return list(entries.values())
 
     def _record_fact(self, number, mapped, option):
-        fact = confirmed_fact(option)
+        fact = option.get("compact_fact", confirmed_fact(option))
         if not fact or mapped is None or "retained" in mapped:
             return
         historical = mapped["mapping"].get(number)
@@ -416,6 +424,41 @@ class MergeRequestPresentation:
             self.retryable = True
             return None
 
+    def _line_options(self, number, decisions):
+        """Resolve raw counts first so old region decisions cannot vote twice."""
+        options = [self._line_evidence(number, entry) for entry in decisions]
+        zero_inputs = set()
+        zero_anchors = set()
+        for entry, option in zip(decisions, options):
+            if option.get("effective_zero"):
+                zero_inputs.add((entry["build"]["id"], entry["item"]["input_set_sha256"]))
+                zero_anchors.add((entry["build"]["git_sha"], entry["path"], entry["mapping"][number]))
+        if not zero_inputs:
+            return options
+        for index, (entry, option) in enumerate(zip(decisions, options)):
+            regions = option.get("formal_regions")
+            if regions is None or not any(self._formal_hit_replaced(region, zero_inputs) for region in regions):
+                continue
+            has_hit = any((region["covered"] or (region.get("count") or 0) > 0)
+                          and not self._formal_hit_replaced(region, zero_inputs) for region in regions)
+            options[index] = dict(state="uncovered", mark_measured=True, partial_hit=has_hit)
+            if not has_hit:
+                # Older readers could retain the formal partial at its selected
+                # Build coordinate, even when its hits came from another Build.
+                anchor = entry["build"]["git_sha"], entry["path"], entry["mapping"][number]
+                options[index]["compact_fact"] = None if anchor in zero_anchors else "llvm_zero"
+                zero_anchors.add(anchor)
+        for index, (entry, option) in enumerate(zip(decisions, options)):
+            if option.get("legacy_partial") and (
+                    entry["build"]["git_sha"], entry["path"], entry["mapping"][number]) in zero_anchors:
+                options[index] = {"state": "uncovered", "measured": True}
+        return options
+
+    @staticmethod
+    def _formal_hit_replaced(region, zero_inputs):
+        source = region.get("source") or {}
+        return (source.get("build_id"), source.get("input_set_sha256")) in zero_inputs
+
     def _line_evidence(self, number, entry):
         """Requires a complete same-Build line hit; edits never inherit an old gray state."""
 
@@ -428,8 +471,13 @@ class MergeRequestPresentation:
             facts = entry["retained_rows"].get(entry["mapping"][number], ())
             if "covered" in facts:
                 return dict(state="covered", coverage_source="historical_inheritance")
+            if "llvm_partial" in facts:
+                return dict(state="uncovered", partial_hit=True)
+            if "llvm_zero" in facts:
+                return dict(state="uncovered", measured=True)
             if "partial" in facts or "measured" in facts:
-                return dict(state="uncovered", partial_hit="partial" in facts, measured="measured" in facts)
+                return dict(state="uncovered", partial_hit="partial" in facts, measured="measured" in facts,
+                            legacy_partial="partial" in facts)
             if "excluded" in facts:
                 return dict(state="not_measurable")
             return dict(state="uncovered")
@@ -480,12 +528,14 @@ class MergeRequestPresentation:
                 source = line["coverage_source"]
                 if source == "current_build" and entry["build"]["git_sha"] != entry["target_sha"]:
                     source = "historical_inheritance"
-                return {"state": "covered", "coverage_source": source, "regions": line["regions"]}
+                return {"state": "covered", "coverage_source": source, "regions": line["regions"],
+                        "formal_regions": line["regions"]}
             if line and entry["exact_formal"] and line["state"] == "not_measurable":
                 return dict(state="not_measurable", reason=line.get("reason"), retain_exclusion=True)
             if line and line["state"] == "uncovered":
                 measured, partial_hit = observed_line_evidence(line)
-                return {"state": "uncovered", "mark_measured": measured, "partial_hit": partial_hit}
+                return {"state": "uncovered", "mark_measured": measured, "partial_hit": partial_hit,
+                        **({"formal_regions": line["regions"]} if partial_hit else {})}
             return {"state": "uncovered"}
         coverage = entry["coverage"]
         if path in coverage.conflicted_paths:
@@ -498,8 +548,18 @@ class MergeRequestPresentation:
             # The validated LLVM export and unchanged Build coordinate already
             # prove this line had no instrumentation, including whole files.
             return {"state": "not_measurable", "retain_exclusion": True}
-        if not all(region.count > 0 for region in related):
-            return {"state": "uncovered", "measured": True, "partial_hit": any(region.count > 0 for region in related)}
+        has_miss = any(region.count == 0 for region in related)
+        if has_miss:
+            has_hit = any(region.count > 0 for region in related)
+            effective_hit, effective_miss = entry.get("effective_counts", {}).get(
+                entry["mapping"][number], (False, False))
+            if effective_miss and not effective_hit:
+                return {"state": "uncovered", "measured": True, "effective_zero": True,
+                        **({"compact_fact": "llvm_zero"} if has_hit else {})}
+            if effective_hit:
+                return {"state": "uncovered", "measured": True, "partial_hit": True,
+                        "compact_fact": "llvm_partial"}
+            return {"state": "uncovered", "measured": True, "partial_hit": has_hit}
         source = "current_build" if entry.get("current_build") else "historical_inheritance"
         return {"state": "covered", "coverage_source": source,
                 "evidence": {"build_id": entry["build"]["id"], "git_sha": entry["build"]["git_sha"],

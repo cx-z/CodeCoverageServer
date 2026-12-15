@@ -42,7 +42,7 @@ def apply_mark_action(store, view, snapshot, actor, payload, check_evidence):
     """Validates the submitted coordinate and binds the decision to the SQLite revision."""
 
     def expired():
-        return CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试")
+        return CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
 
     if payload["page_version"] != view["page_version"] or not view["presentation_id"]:
         raise expired()
@@ -69,7 +69,7 @@ def apply_mark_action(store, view, snapshot, actor, payload, check_evidence):
         if annotation != payload["annotation_id"]:
             raise expired()
     elif not (line.get("can_mark_unreachable") or annotation):
-        raise CoverageReportError("line_not_markable", "该行没有符合标注条件的未命中覆盖证据")
+        raise CoverageReportError("line_not_markable", "This line has no uncovered evidence eligible for annotation")
     return store.write(
         view["cycle"]["id"], marks["version"], marks["revision"],
         (view["report"] or {}).get("generation"), actor, path, payload["line"],

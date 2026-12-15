@@ -237,12 +237,12 @@ class MergeRequestCoverageResolver:
 
         view = self.resolve_cycle_presentation(cycle_id)
         if self.mark_observer is None or not view["presentation_id"]:
-            raise CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试")
+            raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
         _, snapshot = self._presentation_snapshot(view["presentation_id"], derived=True)
         cycle = self.coverage_store.get_cycle(cycle_id)
         version = self.gitlab_client.fetch_latest_version(cycle["mr_url"])
         if version != {"id": view["page_version"], "diff": view["mr"]["diff"]}:
-            raise CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试")
+            raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
 
         def check_evidence():
             """Compares atomic publication references and the retained evidence snapshot."""
@@ -253,13 +253,13 @@ class MergeRequestCoverageResolver:
             try:
                 line_state = self._line_state(cycle["project"], cycle_id, view["report"])
             except (OSError, ValueError) as error:
-                raise CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试") from error
+                raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again") from error
             references = list(line_state.references) if line_state is not None else None
             with self._presentation_lock:
                 latest = self._presentation_inputs.get(expected["evidence_input"])
             if (discovery != expected["discovery"] or references != expected["line_state_references"]
                     or latest is None or latest[0] != expected["evidence"]):
-                raise CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试")
+                raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
 
         # Mark issuance reads the annotation revision under the same Cycle lock.
         # The final GitLab lookup stays outside it so a newer view can finish.
@@ -310,8 +310,8 @@ class MergeRequestCoverageResolver:
         result.update(status="diff_only", can_annotate=True, should_poll=True,
                       presentation_id=presentation_id, build_count=cycle.get("build_count"),
                       projection=copy.deepcopy({field: snapshot[field] for field in ("files", "summary", "strict_match")}),
-                      notice=("尚无构建包" if cycle.get("build_count") == 0 else "尚无成功构建报告")
-                             + "；当前仅展示 MR diff，暂无覆盖率数据。")
+                      notice=("No Build package yet" if cycle.get("build_count") == 0 else "No successful Build report yet")
+                             + "; showing the MR diff only, without coverage data.")
         return result
 
     def resolve_presentation(self, mr_url, page_version, presentation_id=None, file_id=None):

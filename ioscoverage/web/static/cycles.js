@@ -50,9 +50,9 @@
       const status = document.getElementById('copy-status');
       try {
         await copyText(id);
-        status.className = 'status-message'; status.textContent = `已复制 Cycle ID：${id}`;
+        status.className = 'status-message'; status.textContent = `Copied Cycle ID: ${id}`;
       } catch (_) {
-        status.className = 'status-message error'; status.textContent = `复制失败，请手动复制 Cycle ID：${id}`;
+        status.className = 'status-message error'; status.textContent = `Copy failed. Copy the Cycle ID manually: ${id}`;
       }
       status.hidden = false;
       clearTimeout(copyStatusTimer);
@@ -72,11 +72,11 @@
         row.append(mrCell);
         addCell(row, cycle.target_branch); addCell(row, cycle.status); addCell(row, `${cycle.build_count} / ${cycle.run_count}`);
         addCell(row, Array.isArray(cycle.submitters) ? cycle.submitters.map(item => item.username).join(', ') : '—');
-        addCell(row, cycle.updated_at ? new Date(cycle.updated_at).toLocaleString() : '—');
+        addCell(row, cycle.updated_at ? new Date(cycle.updated_at).toLocaleString('en-US') : '—');
         const idCell = addCell(row, ''); const idCode = document.createElement('code'); idCode.textContent = cycle.id; idCell.append(idCode);
         const actionCell = document.createElement('td'); actionCell.className = 'actions';
-        const open = document.createElement('button'); open.type = 'button'; open.textContent = '查看报告'; open.addEventListener('click', () => { location.assign(`/cycles/${encodeURIComponent(cycle.id)}`); });
-        const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'secondary'; copy.textContent = '复制 ID'; copy.addEventListener('click', () => copyCycleID(cycle.id));
+        const open = document.createElement('button'); open.type = 'button'; open.textContent = 'View Report'; open.addEventListener('click', () => { location.assign(`/cycles/${encodeURIComponent(cycle.id)}`); });
+        const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'secondary'; copy.textContent = 'Copy ID'; copy.addEventListener('click', () => copyCycleID(cycle.id));
         actionCell.append(open, copy); row.append(actionCell); body.append(row);
       }
     }
@@ -108,18 +108,18 @@
       const payload = await api('/api/v1/cycles'); loadedCycles = payload.cycles || [];
       const filter = document.getElementById('project-filter'); const selected = filter.value;
       const projects = [...new Map(loadedCycles.map(c => [c.project, c.project_display_name || c.project])).entries()];
-      filter.replaceChildren(new Option('全部项目', ''));
+      filter.replaceChildren(new Option('All Projects', ''));
       for (const item of projects) filter.append(new Option(item[1], item[0]));
       filter.value = selected; renderCycles(selected ? loadedCycles.filter(c => c.project === selected) : loadedCycles);
     }
 
     async function createCycle(event) {
-      event.preventDefault(); const status = document.getElementById('create-status'); status.textContent = '正在读取 MR…';
+      event.preventDefault(); const status = document.getElementById('create-status'); status.textContent = 'Loading MR…';
       try {
         const payload = await api('/api/v1/cycles', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schema_version:1,mr_url:document.getElementById('mr-url').value.trim()})});
         createdCycle = payload.cycle; document.getElementById('created-cycle-id').textContent = payload.cycle.id;
         document.getElementById('created-cycle').hidden = false;
-        status.textContent = payload.submission_status === 'existing' ? '该账号已提交过此 MR，已复用现有 Cycle。' : (payload.status === 'reused' ? '已复用现有 Cycle，并记录本次提交关系。' : 'Cycle 已创建。');
+        status.textContent = payload.submission_status === 'existing' ? 'You have already submitted this MR. The existing Cycle has been reused.' : (payload.status === 'reused' ? 'The existing Cycle has been reused and added to your submissions.' : 'Cycle created.');
         await loadCycles();
       } catch (error) { if (error.status === 401) redirectToLogin(); else status.textContent = error.message; }
     }

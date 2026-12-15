@@ -119,7 +119,7 @@ class MRLineMarkStore(DatabaseMixin):
                 (cycle_id,)).fetchone()
             if (state is None or state["version"] != version or state["revision"] != revision
                     or (success[0] if success is not None else None) != generation):
-                raise CoverageReportError("presentation_expired", "MR 展示已更新，请刷新后重试")
+                raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
 
             active = connection.execute(
                 """SELECT id FROM mr_line_marks WHERE cycle_id = ? AND version = ?
@@ -127,7 +127,7 @@ class MRLineMarkStore(DatabaseMixin):
                 (cycle_id, version, path, line)).fetchone()
             if annotation_id is not None:
                 if active is None or active["id"] != annotation_id:
-                    raise CoverageReportError("presentation_expired", "标注已更新，请刷新后重试")
+                    raise CoverageReportError("presentation_expired", "The annotation has changed. Refresh and try again")
                 connection.execute(
                     """UPDATE mr_line_marks SET status = 'revoked', ended_by = ?, ended_at = ?
                        WHERE id = ?""", (actor, self._now(), annotation_id))

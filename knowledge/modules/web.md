@@ -26,6 +26,10 @@ Mutable Build metadata is rendered on every successful summary refresh independe
 
 The current MR shows Marked Unreachable as a badge within uncovered rows. MR and file totals include the same marked subset, and the uncovered filter keeps those rows. The Cycle response supplies operation permission and row eligibility. After a write, the page refreshes the presentation and reloads the latest requested file when it still belongs to that view, including a file chosen while the write was pending.
 
-The Cycle Uncovered card displays the MR-wide partial coverage count alongside the Marked Unreachable count. Both are subsets of its uncovered total. The detail renders a row with `partially_covered: true` as 「部分覆盖」 and keeps it in the Uncovered filter.
+The Cycle Uncovered card displays the MR-wide partial coverage count alongside the Marked Unreachable count. Both are subsets of its uncovered total. The detail renders a row with `partially_covered: true` as Partially Covered and keeps it in the Uncovered filter.
+
+The Cycle detail shell and its dynamic labels, analysis states, fallback/no-report notices and annotation feedback use English. The document declares `lang="en"`; timestamps use `en-US` formatting in the browser’s local time zone. Source text and repository paths retain their original contents.
+
+The Cycle workbench uses English throughout its shell, submission feedback and clipboard notices, with `MR Code Coverage` as both its heading and browser title. It declares `lang="en"` and formats update timestamps with `en-US` in the browser’s local time zone.
 
 The Cycle workbench and report use the available viewport width with shared header/body gutters that scale from 16 to 40 CSS pixels. Typography stays at its existing size. The workbench table scrolls within its panel when columns cannot fit. In the report, the file sidebar uses 32% of the viewport width, bounded to 300–580 CSS pixels, and remaining width goes to source details; at 1100 CSS pixels or below the workspace stacks vertically. Summary cards switch to two columns at 850 pixels and one at 480 pixels. Long identifiers and metadata wrap without widening the page.

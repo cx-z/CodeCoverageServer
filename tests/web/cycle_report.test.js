@@ -56,7 +56,7 @@ test('latest MR counts and source are separate from formal build percentage', as
   assert.equal(p.el('percent').textContent, '—');
   assert.match(p.el('report-meta').textContent, /new-comm/);
   assert.match(p.el('build-report-meta').textContent, /old-build.*99.83%/);
-  assert.equal(p.heading.textContent, 'iOS 变更行覆盖报告');
+  assert.equal(p.heading.textContent, 'iOS Changed Line Coverage Report');
   assert.equal(p.document.title, 'iOS Coverage Report');
   const loading = p.run("loadFile('" + 'f'.repeat(64) + "')");
   assert.match(p.pending[0].path, /page_version=123&presentation_id=a{64}&file_id=f{64}/);
@@ -64,7 +64,7 @@ test('latest MR counts and source are separate from formal build percentage', as
   assert.equal(p.el('detail').children[0].children[3].textContent, 'latest documentation');
   p.el('only-uncovered').checked = true;
   p.el('only-uncovered').handlers.change();
-  assert.match(p.el('file-list').children[0].textContent, /没有符合/);
+  assert.match(p.el('file-list').children[0].textContent, /No files match/);
 });
 
 test('Android labels and root-isolated Build sources retain their own detail endpoint', async () => {
@@ -73,11 +73,11 @@ test('Android labels and root-isolated Build sources retain their own detail end
     kind:'build_source', covered:1, uncovered:0, not_measurable:0, unknown:0};
   Object.assign(s.report, {coverage_engine:'jacoco', variant:'primaryDebug', build_source_files:[file]});
   await p.reply(s);
-  assert.equal(p.heading.textContent, 'Android 变更行覆盖报告');
+  assert.equal(p.heading.textContent, 'Android Changed Line Coverage Report');
   assert.equal(p.document.title, 'Android Coverage Report');
-  assert.match(p.el('build-report-meta').textContent, /Android \/ JaCoCo.*primaryDebug.*partial 保红/);
+  assert.match(p.el('build-report-meta').textContent, /Android \/ JaCoCo.*primaryDebug.*partial coverage stays red/);
   assert.equal(p.el('file-list').children.length, 2);
-  assert.match(p.el('file-list').children[1].children[0].textContent, /完整 Build 源码（非 MR）.*embedded-library/);
+  assert.match(p.el('file-list').children[1].children[0].textContent, /Full Build Source \(outside MR\).*embedded-library/);
   const loading = p.run(`loadFile('${file.file_id}')`);
   assert.equal(p.pending[0].path, `/api/v1/cycles/cycle/report/files/${file.file_id}`);
   await p.reply({cycle_id:'cycle', generation:7, file,
@@ -94,7 +94,7 @@ test('updated MR displays its own coverage ratio and retains the formal Build pe
   await p.reply(s);
   assert.equal(p.el('percent').textContent, '67.24%');
   assert.match(p.el('report-meta').textContent, /Covered \/ \(Covered \+ Uncovered\)/);
-  assert.doesNotMatch(p.el('report-meta').textContent, /不计算覆盖率/);
+  assert.doesNotMatch(p.el('report-meta').textContent, /coverage is not calculated/i);
   assert.match(p.el('build-report-meta').textContent, /99.83%/);
 });
 
@@ -108,7 +108,7 @@ test('the same diff displays one ratio while retaining formal Build identity', a
   await p.reply(s);
   assert.equal(p.el('percent').textContent, '82.75%');
   assert.match(p.el('build-report-meta').textContent, /Generation 7.*old-build.*current/);
-  assert.doesNotMatch(p.el('build-report-meta').textContent, /%|可测量覆盖率/);
+  assert.doesNotMatch(p.el('build-report-meta').textContent, /%|Measurable Coverage/);
 
   const refresh = p.run('refresh()');
   s.report.build_diff.base_sha = 'other-base';
@@ -122,7 +122,7 @@ test('new presentation at the same generation invalidates old rows and late deta
   const refreshing = p.run('refresh()');
   await p.reply(snapshot('b'.repeat(64), '124'), 200, 1); await refreshing;
   await p.reply(detail(a, 'old text')); await loading;
-  assert.match(p.el('detail').children[0].textContent, /选择一个文件/);
+  assert.match(p.el('detail').children[0].textContent, /Select a file/);
   assert.equal(p.el('content').hidden, false);
 });
 
@@ -163,8 +163,8 @@ test('unverified latest MR falls back to separately labeled formal report', asyn
   const s = snapshot();
   await p.reply({...s.report, files:s.projection.files}); await refreshing;
   assert.equal(p.el('content').hidden, false);
-  assert.match(p.el('report-notice').textContent, /MR 正在更新.*非最新 MR diff/);
-  assert.equal(p.el('diff-title').textContent, '构建变更文件与新侧行');
+  assert.match(p.el('report-notice').textContent, /MR is updating.*not the latest MR diff/);
+  assert.equal(p.el('diff-title').textContent, 'Build Changed Files and New Lines');
 });
 
 test('non-MR legacy cycle retains formal summary and report file API', async () => {
@@ -191,16 +191,16 @@ for (const unavailable of ['closed', 'gitlab-error', 'network-error']) {
     await p.reply({...s.report, orchestration_input_sha256:'old-input', files:s.projection.files});
     assert.equal(p.el('content').hidden, false);
     assert.equal(p.el('page-error').hidden, true);
-    assert.match(p.el('report-notice').textContent, /正式构建报告，非最新 MR diff/);
-    if (unavailable === 'closed') assert.match(p.el('report-notice').textContent, /已关闭或已合并/);
+    assert.match(p.el('report-notice').textContent, /formal Build report, not the latest MR diff/);
+    if (unavailable === 'closed') assert.match(p.el('report-notice').textContent, /closed or merged/);
     const loading = p.run("loadFile('" + 'f'.repeat(64) + "')");
     assert.match(p.pending[0].path, /\/report\/files\/f{64}$/);
     await p.reply(detail(s, 'formal build source')); await loading;
     assert.equal(p.el('detail').children[0].children[3].textContent, 'formal build source');
     const refreshing = p.run('refresh()'); await p.reply(s); await refreshing;
-    assert.match(p.el('diff-title').textContent, /最新 MR/);
+    assert.match(p.el('diff-title').textContent, /Latest MR/);
     assert.equal(p.el('report-notice').textContent, '');
-    assert.match(p.el('detail').children[0].textContent, /选择一个文件/);
+    assert.match(p.el('detail').children[0].textContent, /Select a file/);
   });
 }
 
@@ -264,7 +264,7 @@ test('analysis timestamps remain separate from immutable report publication time
   const p = page(); await p.tick(); await p.reply(snapshot());
   const before = p.el('updated-at').textContent;
   p.run("setStatus({status:'running',requested_at:'2026-02-01T01:00:00Z',started_at:'2026-02-01T01:01:00Z'})");
-  assert.match(p.el('analysis-times').textContent, /请求.*开始/);
+  assert.match(p.el('analysis-times').textContent, /Requested.*Started/);
   assert.equal(p.el('updated-at').textContent, before);
 });
 
@@ -272,7 +272,7 @@ function diffOnly() {
   const s = snapshot();
   s.status = 'diff_only'; s.report = null; s.build_count = 0;
   s.analysis = {status:'idle', completed_generation:0};
-  s.notice = '尚无构建包；当前仅展示 MR diff，暂无覆盖率数据。';
+  s.notice = 'No Build package yet; showing the MR diff only, without coverage data.';
   return s;
 }
 
@@ -280,9 +280,9 @@ test('no-build Cycle displays verified diff and source without reading formal re
   const p = page(); await p.tick(); const s = diffOnly(); await p.reply(s);
   assert.equal(p.el('content').hidden, false);
   assert.equal(p.el('percent').textContent, '—');
-  assert.equal(p.el('status-text').textContent, '仅展示 diff');
-  assert.equal(p.el('updated-at').textContent, '尚无构建报告');
-  assert.match(p.el('report-notice').textContent, /尚无构建包/);
+  assert.equal(p.el('status-text').textContent, 'Diff Only');
+  assert.equal(p.el('updated-at').textContent, 'No Build report yet');
+  assert.match(p.el('report-notice').textContent, /No Build package yet/);
   assert.doesNotMatch(p.el('build-report-meta').textContent, /old-build|99.83/);
   assert.equal(p.calls.some(path => path.endsWith('/report')), false);
   const loading = p.run("loadFile('" + 'f'.repeat(64) + "')");
@@ -301,14 +301,14 @@ test('diff-only polling and later first formal report replace old rows safely', 
   await p.reply(detail(s, 'obsolete unbuilt row')); await loading;
   assert.match(p.el('build-report-meta').textContent, /old-build.*99.83%/);
   assert.equal(p.el('report-notice').textContent, '');
-  assert.match(p.el('detail').children[0].textContent, /选择一个文件/);
+  assert.match(p.el('detail').children[0].textContent, /Select a file/);
 });
 
 test('diff-only analysis failure does not claim verified Build evidence', async () => {
   const p = page(); await p.tick(); const s = diffOnly();
   s.analysis = {status:'failed'}; await p.reply(s);
-  assert.match(p.el('analysis-note').textContent, /当前仅展示 diff/);
-  assert.doesNotMatch(p.el('analysis-note').textContent, /已验证的构建证据/);
+  assert.match(p.el('analysis-note').textContent, /showing diff only/i);
+  assert.doesNotMatch(p.el('analysis-note').textContent, /verified Build evidence/);
 });
 
 test('same-ID first Build registration updates metadata without clearing selected or pending detail', async () => {
@@ -321,12 +321,12 @@ test('same-ID first Build registration updates metadata without clearing selecte
   const refreshing = p.run('refresh()');
   const registered = diffOnly();
   registered.build_count = 1;
-  registered.notice = '尚无成功构建报告；当前仅展示 MR diff，暂无覆盖率数据。';
+  registered.notice = 'No successful Build report yet; showing the MR diff only, without coverage data.';
   registered.analysis.status = 'running';
   await p.reply(registered, 200, 1); await refreshing;
-  assert.equal(p.el('build-report-meta').textContent, '尚无成功的正式构建报告');
-  assert.doesNotMatch(p.el('build-report-meta').textContent, /尚无构建包/);
-  assert.equal(p.el('status-text').textContent, '分析中');
+  assert.equal(p.el('build-report-meta').textContent, 'No successful formal Build report yet');
+  assert.doesNotMatch(p.el('build-report-meta').textContent, /No Build package yet/);
+  assert.equal(p.el('status-text').textContent, 'Analyzing');
   assert.equal(p.el('report-notice').textContent, registered.notice);
   assert.equal(p.el('detail').children[0], selectedRow);
   assert.equal(p.el('file-list').children[0], fileButton);
@@ -361,7 +361,7 @@ test('late Build source detail cannot replace a newer file or generation', async
   updated.report.generation = 8;
   updated.report.orchestration_input_sha256 = '8'.repeat(64);
   await p.reply(updated); await stale;
-  assert.match(p.el('detail').children[0].textContent, /选择一个文件/);
+  assert.match(p.el('detail').children[0].textContent, /Select a file/);
 });
 
 test('current MR marks and revokes a row without leaving the uncovered filter', async () => {
@@ -379,7 +379,7 @@ test('current MR marks and revokes a row without leaving the uncovered filter', 
   p.el('only-uncovered').checked = true;
   p.el('only-uncovered').handlers.change();
   let button = p.el('detail').children[0].children[4];
-  assert.equal(button.textContent, '标记为不可达');
+  assert.equal(button.textContent, 'Mark Unreachable');
   const mark = button.handlers.click();
   assert.equal(p.pending[0].path, '/api/v1/cycles/cycle/mr-line-marks');
   assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'mark', page_version:'123',
@@ -393,12 +393,12 @@ test('current MR marks and revokes a row without leaving the uncovered filter', 
   assert.equal(p.el('percent').textContent, '75.00%');
   assert.equal(p.el('uncovered').textContent, 2);
   assert.equal(p.el('partial-summary').hidden, false);
-  assert.equal(p.el('partial-summary').textContent, '部分覆盖 1 行');
-  assert.equal(p.el('marked-summary').textContent, '不可达（人工）1 行');
-  assert.match(p.el('file-list').children[0].children[1].textContent, /其中不可达（人工）1 行/);
-  assert.equal(p.el('detail').children[0].children[1].textContent, '不可达（人工）');
+  assert.equal(p.el('partial-summary').textContent, 'Partially Covered: 1');
+  assert.equal(p.el('marked-summary').textContent, 'Marked Unreachable: 1');
+  assert.match(p.el('file-list').children[0].children[1].textContent, /including 1 Marked Unreachable/);
+  assert.equal(p.el('detail').children[0].children[1].textContent, 'Marked Unreachable');
   button = p.el('detail').children[0].children[4];
-  assert.equal(button.textContent, '撤销标注');
+  assert.equal(button.textContent, 'Revoke Annotation');
   const revoke = button.handlers.click();
   assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'revoke', page_version:'123',
     presentation_id:marked.presentation_id, file_id:file.file_id, line:3, annotation_id:'mark-id'});
@@ -407,8 +407,8 @@ test('current MR marks and revokes a row without leaving the uncovered filter', 
   await p.reply(initial);
   await p.reply({...detail(initial), lines:[row]});
   await revoke;
-  assert.equal(p.el('marked-summary').textContent, '不可达（人工）0 行');
-  assert.equal(p.el('detail').children[0].children[4].textContent, '标记为不可达');
+  assert.equal(p.el('marked-summary').textContent, 'Marked Unreachable: 0');
+  assert.equal(p.el('detail').children[0].children[4].textContent, 'Mark Unreachable');
 });
 
 test('a completed mark reloads the newer file selection against the refreshed presentation', async () => {
@@ -454,8 +454,8 @@ test('partial rows stay in the uncovered filter without a mark button', async ()
   p.el('only-uncovered').handlers.change();
   const rows = p.el('detail').children;
   assert.equal(rows.length, 2);
-  assert.equal(rows[0].children[1].textContent, '部分覆盖');
+  assert.equal(rows[0].children[1].textContent, 'Partially Covered');
   assert.equal(rows[0].children[4], undefined);
   assert.equal(rows[1].children[1].textContent, 'Uncovered');
-  assert.equal(rows[1].children[4].textContent, '标记为不可达');
+  assert.equal(rows[1].children[4].textContent, 'Mark Unreachable');
 });

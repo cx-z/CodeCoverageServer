@@ -59,13 +59,13 @@ test('LAN HTTP without Clipboard API copies through both actual button handlers'
   const copyButton = row.children.at(-1).children[1];
   await copyButton.handlers.click();
   assert.deepEqual(page.copied, ['cycle-list']);
-  assert.match(page.status.textContent, /已复制 Cycle ID：cycle-list/);
+  assert.match(page.status.textContent, /Copied Cycle ID: cycle-list/);
 
   vm.runInContext("createdCycle = {id:'cycle-created'}", page.context);
   page.document.getElementById('copy-created-cycle').handlers.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(page.copied, ['cycle-list', 'cycle-created']);
-  assert.match(page.status.textContent, /已复制 Cycle ID：cycle-created/);
+  assert.match(page.status.textContent, /Copied Cycle ID: cycle-created/);
   assert.equal(page.status.hidden, false);
   assert.equal(page.document.body.children.length, 0);
   assert.equal(page.document.activeElement, page.focused);
@@ -77,14 +77,14 @@ test('available Clipboard API copies the exact ID without legacy fallback', asyn
   await vm.runInContext("copyCycleID('cycle-secure')", page.context);
   assert.deepEqual(writes, ['cycle-secure']);
   assert.deepEqual(page.copied, []);
-  assert.match(page.status.textContent, /已复制/);
+  assert.match(page.status.textContent, /Copied Cycle ID/);
 });
 
 test('rejected Clipboard API falls back to legacy copy', async () => {
   const page = workbench({writeText: async () => { throw new Error('denied'); }});
   await vm.runInContext("copyCycleID('cycle-denied')", page.context);
   assert.deepEqual(page.copied, ['cycle-denied']);
-  assert.match(page.status.textContent, /已复制/);
+  assert.match(page.status.textContent, /Copied Cycle ID/);
 });
 
 test('repeated copy restarts the success notice duration', async () => {
@@ -106,7 +106,7 @@ for (const result of [false, new Error('legacy copy denied')]) {
   test(`failed copy reports manual fallback and cleans up (${String(result)})`, async () => {
     const page = workbench(undefined, result);
     await vm.runInContext("copyCycleID('cycle-manual')", page.context);
-    assert.match(page.status.textContent, /复制失败，请手动复制 Cycle ID：cycle-manual/);
+    assert.match(page.status.textContent, /Copy failed. Copy the Cycle ID manually: cycle-manual/);
     assert.equal(page.status.className, 'status-message error');
     assert.equal(page.status.hidden, false);
     assert.equal([...page.timers.values()][0].delay, 8000);

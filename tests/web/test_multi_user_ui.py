@@ -33,6 +33,10 @@ class MultiUserWebShellTests(unittest.TestCase):
         """Excludes auth forms and Bearer storage from the logged-in workbench."""
 
         text = render_cycle_list_page().decode()
+        self.assertIn('<html lang="en">', text)
+        self.assertIn('<title>MR Code Coverage</title>', text)
+        self.assertIn('<h1>MR Code Coverage</h1>', text)
+        self.assertNotRegex(text, r"[\u4e00-\u9fff]")
         self.assertIn("/api/v1/auth/logout", text)
         self.assertIn("/api/v1/auth/session", text)
         self.assertIn('id="create-form"', text)

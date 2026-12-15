@@ -382,7 +382,7 @@ class PresentationProtocolTests(unittest.TestCase):
             self.assertEqual(result['status'], 'diff_only')
             self.assertIsNone(result['report'])
             self.assertEqual(result['build_count'], 0)
-            self.assertIn('尚无构建包', result['notice'])
+            self.assertIn('No Build package yet', result['notice'])
             self.assertEqual(result['projection']['summary']['covered'], 0)
             self.assertEqual(result['projection']['summary']['uncovered'], 13)
             self.assertEqual(result['projection']['summary']['not_measurable'], 1)
@@ -403,7 +403,7 @@ class PresentationProtocolTests(unittest.TestCase):
         with patch('ioscoverage.server.mr_coverage_resolver.MergeRequestPresentation.project',
                    return_value=self._cache_snapshot(coverage_available=False)):
             result = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)
-        self.assertIn('尚无成功构建报告', result['notice'])
+        self.assertIn('No successful Build report yet', result['notice'])
         self.assertEqual(result['analysis']['status'], 'running')
         self.page_diff['head_sha'] = 'e'*40
         result = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)

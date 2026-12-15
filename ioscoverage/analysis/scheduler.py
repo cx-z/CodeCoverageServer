@@ -255,7 +255,7 @@ class AnalysisScheduler:
                 self._condition.wait(0.1)
 
     def _result_document(self, result: object) -> Dict[str, object]:
-        """Projects orchestration output into small persistent references and report counters."""
+        """Persists analysis-relative output references and immutable report counters."""
 
         summary = result.summary
         cumulative = summary["cumulative_summary"]
@@ -276,6 +276,6 @@ class AnalysisScheduler:
             "orchestration_input_sha256": result.orchestration_input_sha256,
             "cycle_input_set_sha256": summary["cycle_input_set_sha256"],
             "current_build_id": summary["current_build_id"],
-            "output_directory": str(result.output_directory),
+            "output_directory": result.output_directory.relative_to(result.output_directory.parents[2]).as_posix(),
             "summary": projection,
         }

@@ -661,7 +661,9 @@ class CycleAnalysisOrchestratorTests(unittest.TestCase):
 
         result = self.workspace.orchestrator()[0].analyze(self.workspace.cycle_id)
         references = json.loads((result.output_directory / "results.json").read_text())
-        target = Path(references["current_diff_result"]["output_directory"]) / "summary.json"
+        from ioscoverage.storage.analysis_paths import resolve_result_path
+        target = resolve_result_path(result.output_directory.parents[2],
+            references["current_diff_result"]["output_directory"]) / "summary.json"
         target.write_text("{}\n", encoding="utf-8")
         self._assert_failure(self.workspace.orchestrator()[0], "publication", "existing_result_invalid")
 

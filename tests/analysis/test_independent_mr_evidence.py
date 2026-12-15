@@ -6,7 +6,6 @@ import json
 import sqlite3
 import time
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 
 from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrator
@@ -14,6 +13,7 @@ from ioscoverage.analysis.scheduler import AnalysisScheduler
 from ioscoverage.analysis.single_build.analyzer import AnalysisConfiguration
 from ioscoverage.analysis.mr_presentation import MergeRequestPresentation
 from ioscoverage.storage.analysis_state import AnalysisStateStore
+from ioscoverage.storage.analysis_paths import resolve_result_path
 from ioscoverage.storage.reports import CoverageReportStore
 from tests.analysis import test_mr_presentation as mapping_fixtures
 from tests.analysis.test_orchestrator import OrchestrationWorkspace, FakeDiffAnalyzer, FakeCycleAnalyzer, sha, write_json
@@ -23,7 +23,7 @@ class IndependentMREvidenceTests(unittest.TestCase):
     """Uses actual orchestration, publication, SQLite state and fixed Git, with fake LLVM output."""
 
     def setUp(self):
-        """Creates a valid A result before advancing the Cycle head."""
+        """Creates a valid A result and resolves its persisted path before advancing the head."""
         self.mapping = mapping_fixtures.MRPresentationTests()
         self.mapping.setUp()
         self.workspace = OrchestrationWorkspace()
@@ -44,7 +44,8 @@ class IndependentMREvidenceTests(unittest.TestCase):
         self.initial = self.states.get_state(self.ws.cycle_id)
         self.assertEqual(self.initial['status'],'succeeded',self.initial)
         self.report = {'orchestration_input_sha256':self.initial['latest_success_orchestration_sha256']}
-        self.formal_directory = Path(self.initial['latest_success_output_directory'])
+        self.formal_directory = resolve_result_path(
+            self.ws.analysis, self.initial['latest_success_output_directory'])
         self.formal_bytes = {path.name:path.read_bytes() for path in self.formal_directory.iterdir() if path.is_file()}
         self.reports = CoverageReportStore(self.ws.analysis,self.states)
 

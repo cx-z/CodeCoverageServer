@@ -161,7 +161,8 @@ class AndroidIndependentCleaner:
             ref = store._load_json(directory/'results.json')['cycle_coverage_result']
             target = self.paths.analysis_dir/'cycle-coverage'/cycle_id
             matches = list(target.glob('*/'+ref['cycle_input_set_sha256']))
-            if len(matches) != 1 or str(matches[0]) != ref['output_directory']:
+            from ioscoverage.storage.analysis_paths import result_path_matches
+            if len(matches) != 1 or not result_path_matches(self.paths.analysis_dir, ref['output_directory'], matches[0]):
                 raise ValueError('Android formal reference path differs')
             store._validate_reference(ref,matches[0])
             manifest = store._load_json(directory/'manifest.json')

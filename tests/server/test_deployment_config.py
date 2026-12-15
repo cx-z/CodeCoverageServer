@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ioscoverage.server.deployment import (
     ServerDeploymentConfiguration,
@@ -57,14 +58,13 @@ class ServerDeploymentConfigurationTests(unittest.TestCase):
             ServerDeploymentConfiguration.load(self.config)
         self.assertFalse(self.runtime.exists())
 
-    def test_unknown_missing_version_and_relative_values_are_rejected(self) -> None:
+    def test_unknown_missing_version_and_invalid_roots_are_rejected(self) -> None:
         """Keeps the source-side configuration intentionally small and unambiguous."""
 
         cases = (
             {"schema_version": 1, "runtime_root": str(self.runtime), "extra": True},
             {"schema_version": 1},
             {"schema_version": 2, "runtime_root": str(self.runtime)},
-            {"schema_version": 1, "runtime_root": "relative/runtime"},
             {"schema_version": 1, "runtime_root": "/"},
         )
         for payload in cases:
@@ -72,6 +72,15 @@ class ServerDeploymentConfigurationTests(unittest.TestCase):
                 self.write(payload)
                 with self.assertRaises(ServerDeploymentConfigurationError):
                     ServerDeploymentConfiguration.load(self.config)
+
+    def test_relative_root_is_based_on_repository_not_config_or_cwd(self) -> None:
+        """A copied config and an unrelated working directory cannot move data."""
+
+        self.write({"schema_version": 1, "runtime_root": "../runtime"})
+        with patch("ioscoverage.source_paths.REPOSITORY_ROOT", self.root / "checkout"):
+            deployment = ServerDeploymentConfiguration.load(self.config)
+        self.assertEqual(deployment.runtime_paths.root, self.runtime.resolve())
+        self.assertFalse(self.runtime.exists())
 
     def test_anonymous_read_is_optional_boolean_defaulting_false(self) -> None:
         """Accepts only booleans for the read-only flag and defaults to token-protected."""

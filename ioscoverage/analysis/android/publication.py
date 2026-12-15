@@ -74,7 +74,9 @@ def publish(staging,destination,identity_field,value, *, evidence_database=None)
 
 
 def reference(directory,identity_field,value):
-    return dict(output_directory=str(directory),completion=file_identity(directory / "complete.json"),
+    """Bind immutable result bytes using a path relative to the analysis root."""
+    from ioscoverage.storage.analysis_paths import relative_result_path
+    return dict(output_directory=relative_result_path(directory.parents[3], directory),completion=file_identity(directory / "complete.json"),
                 summary=file_identity(directory / "summary.json"),**{identity_field:value})
 
 

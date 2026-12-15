@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, Mapping, Tuple
 
 from ioscoverage.integrations.git_repository import GitRepository, GitRepositoryError
+from ioscoverage.source_paths import repository_path
 
 
 PROJECT_KEY_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -151,8 +152,10 @@ class ProjectRegistry:
             raise ProjectRegistryError("project_registry_invalid", "project key is invalid")
         if not isinstance(display_name, str) or not display_name.strip() or len(display_name) > 128:
             raise ProjectRegistryError("project_registry_invalid", "display_name is invalid")
-        if not isinstance(repository_text, str) or not Path(repository_text).is_absolute() or ".." in Path(repository_text).parts:
-            raise ProjectRegistryError("project_registry_invalid", "repository_path must be an absolute path without traversal")
+        try:
+            resolved_repository = repository_path(repository_text)
+        except (TypeError, ValueError) as error:
+            raise ProjectRegistryError("project_registry_invalid", "repository_path must be a valid configured path") from error
         if not isinstance(gitlab, dict) or set(gitlab) != {"host", "project_path"}:
             raise ProjectRegistryError("project_registry_invalid", "gitlab definition is invalid")
         host = gitlab["host"]
@@ -168,7 +171,7 @@ class ProjectRegistry:
             not isinstance(item, str) or not item.strip() or len(item) > 255 for item in bundle_ids
         ) or len(set(bundle_ids)) != len(bundle_ids):
             raise ProjectRegistryError("project_registry_invalid", "allowed_bundle_ids must be non-empty and unique")
-        names = value.get("compiler_repository_names", [Path(repository_text).resolve().name])
+        names = value.get("compiler_repository_names", [resolved_repository.name])
         if (not isinstance(names, list) or not names or any(
             not isinstance(name, str) or not name.strip() or name != name.strip()
             or len(name) > 255 or name in (".", "..")
@@ -181,7 +184,7 @@ class ProjectRegistry:
         return ProjectDefinition(
             project=project,
             display_name=display_name.strip(),
-            repository_path=Path(repository_text).resolve(),
+            repository_path=resolved_repository,
             gitlab=GitLabProject(host=host, project_path=project_path),
             allowed_bundle_ids=tuple(bundle_ids) if platform == "ios" else (),
             allowed_application_ids=tuple(bundle_ids) if platform == "android" else (),

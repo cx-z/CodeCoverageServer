@@ -74,7 +74,7 @@ try:
         for segment, fd, name in prepared:
             publish_alias(segment, fd, name)
         process = subprocess.Popen(
-            [sys.executable, "-u", str(root / "server.py"), "--host", sys.argv[3], "--port", sys.argv[4]],
+            [sys.executable, "-u", "server.py", "--host", sys.argv[3], "--port", sys.argv[4]],
             cwd=str(root), stdin=subprocess.DEVNULL, stdout=prepared[-1][1], stderr=subprocess.STDOUT,
             start_new_session=True, close_fds=True, env=dict(os.environ, **{CONSOLE_CAPTURE_ENV: "1"}),
         )

@@ -1,6 +1,6 @@
 # Runtime root 与凭证部署
 
-服务端从仓库内的 `config/server.json` 读取唯一 runtime root。源码位置只用于定位这份非敏感配置，不用于推导数据目录或项目仓库；当前工作目录不参与运行路径选择。
+服务端从仓库内的 `config/server.json` 读取唯一 runtime root。源码根目录用于定位这份非敏感配置，并作为显式相对路径配置的基准；不会推断未配置的数据目录或业务仓库，当前工作目录不参与运行路径选择。
 
 ## 初始化
 
@@ -15,11 +15,11 @@ cp config/server.example.json config/server.json
 ```json
 {
   "schema_version": 1,
-  "runtime_root": "/absolute/coverage-runtime"
+  "runtime_root": "../runtime_root"
 }
 ```
 
-`runtime_root` 必须是源码仓之外的绝对目录。配置缺失、为空、包含未知字段、版本错误或路径非法时，服务不会启动，也不会创建 Token、数据库或日志。
+`runtime_root` 可以是相对于服务端 Git 仓库根目录的路径（例如 `../runtime_root`），也兼容外部绝对路径；不相对于 `config/` 或当前工作目录。数据目录保持在源码仓之外。配置缺失、为空、包含未知字段、版本错误或路径非法时，服务不会启动，也不会创建 Token、数据库或日志。
 
 然后准备注册表：
 
@@ -70,12 +70,11 @@ operator、packaging 和 Run Token在首次启动时安全生成，之后跨重�
 
 ## 路径约束
 
-Android 分析额外使用 runtime 的 `config/android_analysis.json`：仅含绝对
-`java` 与 `helper_home`。Java 必须为专用 JDK 21，helper 安装须通过固定 Jar、
+Android 分析额外使用 runtime 的 `config/android_analysis.json`：含 `java` 与 `helper_home`，相对路径同样以服务端仓库根目录为基准，兼容绝对路径。Java 必须为专用 JDK 21，helper 安装须通过固定 Jar、
 派生核心、来源清单及 SHA 校验。发布目录保留 `server/` 与
 `android_sdk/helper/` 的相对布局和来源材料；仅复制 Jar 不足以通过校验。
 可用 `android_sdk/helper/package_server.py` 准备私有分析包及清单，具体见 helper
-README。迁移包位置后应重新生成绝对路径配置。服务器分析无需 Android SDK、
+README。整体搬迁时保持相对布局即可；外部依赖移动后更新对应配置。服务器分析无需 Android SDK、
 Gradle、NDK 或设备；已登记的固定 Git 对象仍是必要输入。该包不安装服务、不修改
 真实 registry、不改变全局 Java 或 iOS 的 Xcode 路径。
 
@@ -102,3 +101,7 @@ SQLite v6 在正常启动时为当前 MR 增加标注及版本观察表。回退
 `RuntimePaths` 是服务端、后台分析器和诊断 CLI 的唯一运行路径事实源。runtime root 会规范化为绝对路径，不能是文件系统根；HTTP 和 CLI 都不能分别覆盖数据库、data、analysis、logs、Token 或项目仓库位置。
 
 运行目录可能包含私有仓库路径、内部项目名和设备上传数据，因此必须保持在源码仓库外。仓库根的 `.gitignore` 也防护误放的 `runtime/`、`state/`、`instance/`、`data/`、`analysis/`、`logs/`、Token、SQLite、profile 和日志文件；发布前还应运行 `python3 scripts/check_public_repository.py`。
+
+## 路径与搬迁
+
+详细约定见 [仓库路径与运行数据引用](paths.md)。修改路径配置后重启服务；移动运行中的源码目录也必须重启，使已加载模块重新定位。历史结果按固定分析布局读取并继续完成原有哈希校验，不需要旧路径软链接，也不修改历史结果或数据库。

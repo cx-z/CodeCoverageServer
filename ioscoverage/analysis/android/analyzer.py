@@ -168,7 +168,13 @@ class AndroidCycleAnalyzer:
                     raise ValueError("published Android input identity differs")
                 # Both trees can be valid on their own but disagree at the report pointer.
                 results = store._load_json(final_orchestration / "results.json")
-                if results.get("cycle_coverage_result") != reference(final_cycle,"cycle_input_set_sha256",result_sha):
+                from ioscoverage.storage.analysis_paths import result_path_matches
+                actual_reference = results.get("cycle_coverage_result")
+                expected_reference = reference(final_cycle,"cycle_input_set_sha256",result_sha)
+                if (not isinstance(actual_reference, dict)
+                        or not result_path_matches(self.root, actual_reference.get("output_directory"), final_cycle)
+                        or {k:v for k,v in actual_reference.items() if k != "output_directory"}
+                        != {k:v for k,v in expected_reference.items() if k != "output_directory"}):
                     raise ValueError("published Android Cycle result reference differs")
                 summary = store._load_orchestration_summary(final_orchestration)
                 if (summary.get("cycle_input_set_sha256") != result_sha

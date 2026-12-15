@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Dict, List, Mapping, Tuple
 
 from ioscoverage.storage.build_evidence import BuildEvidenceStore
+from ioscoverage.storage.analysis_paths import result_path_matches
 from ioscoverage.storage.cumulative_lines import decode_cumulative_lines
 from ioscoverage.storage.retained_evidence import RetainedEvidenceError
 from ioscoverage.storage.analysis_state import AnalysisStateStore, AnalysisStateStoreError
@@ -211,7 +212,7 @@ class CoverageReportStore:
             item = {"build_id": build_id, "input_set_sha256": input_sha, "payload": None}
             try:
                 single = self.analysis_root / "single-build" / build_id / input_sha
-                if Path(str(reference.get("output_directory"))).resolve() != single:
+                if not result_path_matches(self.analysis_root, reference.get("output_directory"), single):
                     raise CoverageReportError("report_path_invalid", "Build evidence path is invalid")
                 self._validate_reference(reference, single, "completion.json")
                 self._validate_result_directory(single, "completion.json", "input_set_sha256", input_sha)
@@ -360,7 +361,7 @@ class CoverageReportStore:
             self.cycle_coverage_root / cycle_id / current_build_id / cycle_input_sha
         )
         declared_directory = cycle_reference.get("output_directory")
-        if not isinstance(declared_directory, str) or Path(declared_directory).resolve() != cycle_dir:
+        if not result_path_matches(self.analysis_root, declared_directory, cycle_dir):
             raise CoverageReportError("report_path_invalid", "Cycle result path is invalid")
         self._validate_reference(cycle_reference, cycle_dir)
         completion = self._validate_result_directory(

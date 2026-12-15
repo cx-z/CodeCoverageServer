@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ioscoverage.runtime import RuntimePaths
+from ioscoverage.storage.analysis_paths import result_path_matches
 from ioscoverage.analysis.scheduler import AnalysisSchedulerError
 from ioscoverage.storage.coverage_store import (
     ARTIFACT_STORAGE_NAMES,
@@ -581,7 +582,7 @@ class RuntimeDataCleaner:
         """Requires a downstream pointer to equal its identity-derived fixed directory."""
 
         value = reference.get("output_directory")
-        if not isinstance(value, str) or Path(value).resolve() != expected.resolve():
+        if not result_path_matches(self.paths.analysis_dir, value, expected.resolve()):
             raise RuntimeCleanupError("latest_success_invalid", "result output directory is invalid")
         self._assert_safe_target(expected)
         return expected.resolve()
@@ -613,8 +614,7 @@ class RuntimeDataCleaner:
             generation.cycle_id != cycle_id
             or generation.build_id != current_build_id
             or generation.identity_sha256 != orchestration_sha
-            or not isinstance(declared, str)
-            or Path(declared).resolve() != directory.resolve()
+            or not result_path_matches(self.paths.analysis_dir, declared, directory.resolve())
         ):
             raise RuntimeCleanupError("latest_success_invalid", "latest orchestration identity changed")
         summary = self._load_json(directory / "summary.json")

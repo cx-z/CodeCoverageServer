@@ -6,9 +6,10 @@ from pathlib import Path
 from typing import Mapping
 
 from ioscoverage.runtime import RuntimeConfigurationError, RuntimePaths
+from ioscoverage.source_paths import REPOSITORY_ROOT, repository_path
 
 
-DEFAULT_SERVER_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "server.json"
+DEFAULT_SERVER_CONFIG_PATH = REPOSITORY_ROOT / "config" / "server.json"
 
 
 class ServerDeploymentConfigurationError(ValueError):
@@ -45,7 +46,7 @@ class ServerDeploymentConfiguration:
 
     @staticmethod
     def _parse_runtime_paths(payload: object) -> RuntimePaths:
-        """Accepts only schema_version, one absolute runtime_root, and optional anonymous_read."""
+        """Accepts one repository-relative or external absolute runtime root."""
 
         if not isinstance(payload, Mapping) or not set(payload).issubset(
             {"schema_version", "runtime_root", "anonymous_read"}
@@ -64,16 +65,11 @@ class ServerDeploymentConfiguration:
         runtime_root = payload["runtime_root"]
         if not isinstance(runtime_root, str) or not runtime_root.strip():
             raise ServerDeploymentConfigurationError(
-                "runtime_root is empty in config/server.json; set an absolute data directory"
-            )
-        candidate = Path(runtime_root).expanduser()
-        if not candidate.is_absolute():
-            raise ServerDeploymentConfigurationError(
-                "runtime_root in config/server.json must be an absolute path"
+                "runtime_root is empty in config/server.json; set a data directory"
             )
         try:
-            return RuntimePaths.from_root(candidate)
-        except RuntimeConfigurationError as error:
+            return RuntimePaths.from_root(repository_path(runtime_root))
+        except (RuntimeConfigurationError, ValueError) as error:
             raise ServerDeploymentConfigurationError(str(error)) from error
 
     @staticmethod

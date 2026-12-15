@@ -47,6 +47,7 @@ These rules are ordinary-task stop conditions. A change that needs to violate on
 - Packaging write credentials can only update a known Cycle and register Builds; known Cycle/Build review and fixed read-only reports remain permitted. They cannot list/create Cycles, manage users, retry analysis, or clean runtime data.
 - Restricted Run credentials can only write probes and Runs; fixed read-only report endpoints also accept authenticated machine credentials, including packaging/run_upload, by explicit product decision. GitLab credentials are only for registry-matched HTTPS MR GETs.
 - All runtime files derive from one explicit RuntimePaths root; requests cannot override paths, repositories, GitLab addresses, or Bundle allowlists.
+- Operator relative path configuration is based on this server repository, never cwd. New analysis output references are relative to `analysis/`; legacy absolute references are rebound to the exact fixed local layout before unchanged identity/completion/hash proofs. Compatibility does not authorize external file access or cleanup. See `docs/paths.md`.
 - Tokens, Authorization headers, multipart bodies, and secrets never enter logs, responses, HTML, SQLite, analysis evidence, or documentation.
 - Callers cannot supply arbitrary repository, command, Git ref, artifact, report, or output paths.
 - Public source and examples contain only fictional project identities. Real ProjectRegistry data, credentials, SQLite files, profiles, logs, and analysis output remain untracked deployment data.

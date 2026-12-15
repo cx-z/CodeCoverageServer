@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from ioscoverage.source_paths import repository_path
 
 
 class RuntimeConfigurationError(ValueError):
@@ -18,7 +19,7 @@ class RuntimePaths:
     def from_root(cls, value: Path) -> "RuntimePaths":
         """Normalizes one explicit root and rejects files in its place."""
 
-        root = Path(value).expanduser().resolve()
+        root = repository_path(str(value))
         if root == Path(root.anchor):
             raise RuntimeConfigurationError("runtime_root cannot be a filesystem root")
         if root.exists() and not root.is_dir():

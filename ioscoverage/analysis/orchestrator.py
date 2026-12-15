@@ -28,6 +28,7 @@ from ioscoverage.analysis.diff.analyzer import (
 )
 from ioscoverage.storage.retained_evidence import RetainedBuildEvidenceStore, RetainedEvidenceError
 from ioscoverage.storage.build_evidence import BuildEvidenceStore
+from ioscoverage.storage.analysis_paths import relative_result_path, resolve_result_path
 
 
 ORCHESTRATION_SCHEMA_VERSION = 1
@@ -605,7 +606,7 @@ class CycleAnalysisOrchestrator:
         )
         return {
             **identity,
-            "output_directory": str(Path(directory).resolve()),
+            "output_directory": relative_result_path(self.configuration.analysis_root.parent, Path(directory)),
             "completion": {"size": completion_size, "sha256": completion_sha},
             "summary": {"size": summary_size, "sha256": summary_sha},
         }
@@ -683,7 +684,6 @@ class CycleAnalysisOrchestrator:
             raise CycleAnalysisOrchestrationError(
                 "publication", "existing_result_invalid", "downstream result reference is invalid", 5
             )
-        directory = Path(reference["output_directory"]).resolve()
         if "input_set_sha256" in reference:
             expected_root = self.configuration.analysis_root.resolve()
         elif "diff_set_sha256" in reference:
@@ -695,6 +695,7 @@ class CycleAnalysisOrchestrator:
                 "publication", "existing_result_invalid", "downstream result kind is invalid", 5
             )
         try:
+            directory = resolve_result_path(self.configuration.analysis_root.parent, reference["output_directory"])
             directory.relative_to(expected_root)
         except ValueError as error:
             raise CycleAnalysisOrchestrationError(

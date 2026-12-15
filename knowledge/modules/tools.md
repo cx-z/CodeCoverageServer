@@ -4,6 +4,8 @@
 
 Expose stable operator commands while keeping implementation in the package.
 
+`ioscoverage/source_paths.py` owns this repository root and relative operator configuration. The start script launches `server.py` relative to its fixed checkout cwd; exact native argv plus real cwd remain the stop authority. See `docs/paths.md` for relocation, legacy startup recovery and external-tool configuration.
+
 - Root `server.py` delegates to `ioscoverage.server.bootstrap`; service startup reads `config/server.json` and takes no runtime-root argument.
 - Root `analyze_*.py` delegates to the matching `ioscoverage.cli` module.
 - Root `cleanup_runtime_data.py` delegates to the offline lifecycle CLI. It reads `runtime_root` from `config/server.json`, defaults to dry-run, and requires a stopped server for `--apply`. The running service exposes admin/operator maintenance GET/POST for status and immediate asynchronous cleanup.

@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
+from ioscoverage.source_paths import repository_path
 
 
 def digest(path):
@@ -21,7 +22,7 @@ def verify_helper(home):
     manifest = json.loads((home / "engine.json").read_bytes())
     if manifest.get("schema_version") != 1 or manifest.get("jacoco_version") != "0.8.16":
         raise ValueError("invalid Android helper installation")
-    source_root = Path(__file__).resolve().parents[4] / "android_sdk/helper"
+    source_root = repository_path(os.environ.get("COVERAGE_ANDROID_SDK_ROOT", "../android_sdk")) / "helper"
     expected_sources = {p.relative_to(source_root).as_posix() for p in (source_root / "src/main/java").rglob("*.java")}
     expected_sources.update(("build.gradle","gradle.lockfile","gradle/verification-metadata.xml","engine-profile.json"))
     if set(manifest["sources"]) != expected_sources:
@@ -64,7 +65,7 @@ def load(runtime_root):
     config = json.loads(path.read_bytes())
     if set(config) != {"java", "helper_home"}:
         raise ValueError("invalid Android analyzer configuration")
-    java, home = Path(config["java"]).resolve(),Path(config["helper_home"]).resolve()
+    java, home = repository_path(config["java"]), repository_path(config["helper_home"])
     if not java.is_file() or java.name != "java" or not os.access(java,os.X_OK):
         raise ValueError("Java installation is unavailable")
     release = java.parent.parent / 'release'

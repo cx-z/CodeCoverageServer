@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ioscoverage.projects import ProjectRegistry, ProjectRegistryError
 from ioscoverage.runtime import RuntimeConfigurationError, RuntimePaths
@@ -79,7 +80,6 @@ class RuntimeAndProjectRegistryTests(unittest.TestCase):
         missing_repo = self.payload(); missing_repo["projects"][0]["repository_path"] = str(self.root / "missing"); cases.append(missing_repo)
         empty_bundle = self.payload(); empty_bundle["projects"][0]["allowed_bundle_ids"] = []; cases.append(empty_bundle)
         duplicate_bundle = self.payload(); duplicate_bundle["projects"][0]["allowed_bundle_ids"] = ["x", "x"]; cases.append(duplicate_bundle)
-        traversal = self.payload(); traversal["projects"][0]["repository_path"] = str(self.root / "x" / ".." / "repo-a"); cases.append(traversal)
         for payload in cases:
             with self.subTest(payload=payload), self.assertRaises(ProjectRegistryError):
                 ProjectRegistry.load(self.write(payload))
@@ -107,6 +107,14 @@ class RuntimeAndProjectRegistryTests(unittest.TestCase):
         with self.assertRaises(SingleBuildAnalysisError) as raised:
             configuration.project_compiler_repository_names("missing")
         self.assertEqual(raised.exception.code, "project_not_registered")
+
+    def test_relative_registry_repository_is_based_on_server_checkout(self):
+        """Resolve trusted relative configuration before Git root validation."""
+        payload = self.payload()
+        payload["projects"][0]["repository_path"] = "../repo-a"
+        with patch("ioscoverage.source_paths.REPOSITORY_ROOT", self.root / "server"):
+            registry = ProjectRegistry.from_document(payload)
+        self.assertEqual(registry.require("app-a").repository_path, self.repo_a.resolve())
 
     def test_compiler_names_reject_paths_empty_duplicates_and_malformed_values(self):
         """Accepts directory names rather than absolute roots or traversal expressions."""

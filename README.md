@@ -2,15 +2,11 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-CodeCoverageServer provides centralized Code Coverage Analysis for the CodeCoverageHub Runtime Code Coverage platform: iOS LLVM profiles and Android JaCoCo exec data, immutable Build / Run management, Web reports, and read-only report APIs.
+CodeCoverageServer provides centralized code coverage analysis for [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub). It receives iOS LLVM profiles and Android JaCoCo exec data, manages immutable Builds / Runs, associates execution with Git changes, and serves Web reports and read-only report APIs.
 
-It links coverage collected during Real-device Testing and Manual QA Testing to fixed Git changes for Incremental Code Coverage (Diff Coverage). Web reports and GitLab Merge Request Coverage consume server-verified Line-level Code Coverage; the server uses separate LLVM and JaCoCo analysis pipelines.
+The server supports runtime coverage from real-device and manual QA testing. Separate LLVM and JaCoCo pipelines produce incremental code coverage (diff coverage) and line-level results for Web reports and GitLab merge request coverage. Current deployment targets macOS and trusted intranets; Android requires a valid matching helper installation. Go support is not implemented.
 
-**The coverage ingestion, analysis, and reporting server for CodeCoverageHub.**
-
-Part of [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub/blob/main/README.md), this service receives build artifacts and runtime coverage from iOS / LLVM and Android / JaCoCo, relates them to GitLab Merge Request changes, and serves Web reports and read-only report APIs. It currently targets macOS deployments and internal testing on trusted intranets.
-
-Start with the [Hub integration guide](https://github.com/cx-z/CodeCoverageHub/blob/main/docs/getting-started.en.md) for the platform overview, or follow this page to deploy the server. Go service support is a future platform direction and is not implemented yet.
+Start with the [Hub integration guide](https://github.com/cx-z/CodeCoverageHub/blob/main/docs/getting-started.en.md) for the platform overview, or follow this page to deploy the server.
 
 ## Relationship to the other repositories
 

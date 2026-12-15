@@ -24,11 +24,15 @@ Cycles without a successful report can render a verified `diff_only` snapshot wi
 
 Mutable Build metadata is rendered on every successful summary refresh independently of presentation identity. First package registration can change `build_count` without changing the diff snapshot; it updates the no-package/no-report wording without clearing selected files or invalidating pending details.
 
+The MR header dates `projection.updated_at` as Coverage evidence updated, including later independent Build analysis. The formal report's `updated_at` remains with its Build metadata. Failed-attempt and polling times never replace either completion time; source-only views show no evidence time, while formal report fallbacks retain the Build report updated label.
+
 The current MR shows Marked Unreachable as a badge within uncovered rows. MR and file totals include the same marked subset, and the uncovered filter keeps those rows. The Cycle response supplies operation permission and row eligibility. After a write, the page refreshes the presentation and reloads the latest requested file when it still belongs to that view, including a file chosen while the write was pending.
 
 The Cycle Uncovered card displays the MR-wide partial coverage count alongside the Marked Unreachable count. Both are subsets of its uncovered total. The detail renders a row with `partially_covered: true` as Partially Covered and keeps it in the Uncovered filter.
 
 The Cycle detail shell and its dynamic labels, analysis states, fallback/no-report notices and annotation feedback use English. The document declares `lang="en"`; timestamps use `en-US` formatting in the browser’s local time zone. Source text and repository paths retain their original contents.
+
+Analysis labels prefer the server's additive `display_status`: Waiting for Build and Waiting for Test Data use the waiting color and retain available coverage/source details. Both ordinary Cycle polling and the administrator's analysis refresh use this field. Raw failed attempts keep diagnostic errors without presenting expected input waits as execution failures; genuine failures still display Failed.
 
 The Cycle workbench uses English throughout its shell, submission feedback and clipboard notices, with `MR Code Coverage` as both its heading and browser title. It declares `lang="en"` and formats update timestamps with `en-US` in the browser’s local time zone.
 

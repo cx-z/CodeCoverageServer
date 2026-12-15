@@ -536,6 +536,7 @@ os._exit(7)
         with self.assertRaises(CycleAnalysisOrchestrationError) as context:
             orchestrator.analyze(cycle_id)
         self.assertEqual(context.exception.code, "current_build_not_found")
+        self.assertEqual(context.exception.stage, "input_readiness")
 
     def _runtime_cycle(self):
         """Creates a registered project and one Cycle without Build inputs."""

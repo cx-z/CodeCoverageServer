@@ -544,7 +544,7 @@ class CoverageReportHTTPTests(unittest.TestCase):
             max_build_artifact_bytes=1024,
             instance_id=str(uuid.uuid4()),
             logger=logger,
-            coverage_store=SimpleNamespace(),
+            coverage_store=SimpleNamespace(get_current_build_readiness=lambda cycle: None),
             analysis_state_store=self.fixture.state_store,
             analysis_scheduler=None,
             report_store=self.fixture.store,
@@ -631,6 +631,7 @@ class CoverageReportHTTPTests(unittest.TestCase):
         self.assertIsNotNone(payload["requested_at"])
         self.assertIsNotNone(payload["started_at"])
         self.assertIsNotNone(payload["completed_at"])
+        self.assertEqual(payload["display_status"], "succeeded")
 
     def test_invalid_cycle_page_is_rejected_without_echoing_paths(self):
         """Accepts only canonical Cycle UUIDs in the browser route."""

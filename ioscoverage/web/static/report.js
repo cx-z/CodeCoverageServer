@@ -19,11 +19,17 @@
       return ({covered:'Covered',uncovered:'Uncovered',not_measurable:'Not Measurable',unknown:'Unknown'})[value] || value;
     }
     function setStatus(state) {
-      const dot = document.getElementById('status-dot'); dot.className = `dot ${state.status}`;
+      const status = state.display_status || state.status;
+      const dot = document.getElementById('status-dot'); dot.className = `dot ${status}`;
       const diffOnly = report && report.status === 'diff_only';
-      document.getElementById('status-text').textContent = state.status === 'idle' && diffOnly
-        ? 'Diff Only' : ({idle:'Idle',queued:'Queued',running:'Analyzing',succeeded:'Completed',failed:'Failed'})[state.status] || state.status;
-      document.getElementById('analysis-note').textContent = state.error
+      document.getElementById('status-text').textContent = status === 'idle' && diffOnly
+        ? 'Diff Only' : ({idle:'Idle',queued:'Queued',running:'Analyzing',succeeded:'Completed',failed:'Failed',
+          waiting_build:'Waiting for Build',waiting_runs:'Waiting for Test Data'})[status] || status;
+      const waiting = ({waiting_build:'Waiting for a Build matching the current commit',
+        waiting_runs:'Waiting for test data from the current Build'})[status];
+      document.getElementById('analysis-note').textContent = waiting
+        ? `${waiting}; ${diffOnly ? 'showing diff only' : 'showing available verified coverage'}`
+        : state.error
         ? `Background analysis failed: ${state.error.code}; ${diffOnly ? 'Showing diff only' : 'Showing verified Build evidence'}`
         : ({queued:'Background analysis queued',running:'Background analysis running',failed:diffOnly ? 'Background analysis failed; showing diff only' : 'Background analysis failed; showing verified Build evidence'})[state.status] || '';
       document.getElementById('analysis-times').textContent = [
@@ -122,7 +128,7 @@
       if (!build) {
         document.getElementById('build-report-meta').textContent = report.build_count === 0
           ? 'No Build package or formal Build report yet' : 'No successful formal Build report yet';
-        document.getElementById('updated-at').textContent = 'No Build report yet';
+        document.getElementById('updated-at').textContent = 'No coverage evidence yet';
         return;
       }
       const android = build.coverage_engine === 'jacoco';
@@ -133,8 +139,11 @@
       const sameDiff = report.mr && build.build_diff && ['base_sha', 'start_sha', 'head_sha']
         .every(field => report.mr.diff[field] === build.build_diff[field]);
       const coverage = sameDiff && build.coverage_engine !== 'jacoco' ? '' : ` · Measurable Coverage ${percent == null ? '—' : `${percent.toFixed(2)}%`}`;
-      document.getElementById('build-report-meta').textContent = `${build.coverage_engine === 'jacoco' ? `Android / JaCoCo · ${build.variant || 'Unknown variant'} · Green requires all measurable instructions to be hit; partial coverage stays red. Historical coverage uses independent evidence. ` : ''}Formal Build report: Generation ${build.generation} · Build ${build.current_build_id}${build.build_diff ? ` · Commit ${build.build_diff.head_sha.slice(0, 8)}` : ''}${coverage}`;
-      document.getElementById('updated-at').textContent = build.updated_at ? `Build report updated ${new Date(build.updated_at).toLocaleString('en-US')}` : '—';
+      const formalTime = build.updated_at ? ` · Updated ${new Date(build.updated_at).toLocaleString('en-US')}` : '';
+      document.getElementById('build-report-meta').textContent = `${build.coverage_engine === 'jacoco' ? `Android / JaCoCo · ${build.variant || 'Unknown variant'} · Green requires all measurable instructions to be hit; partial coverage stays red. Historical coverage uses independent evidence. ` : ''}Formal Build report: Generation ${build.generation} · Build ${build.current_build_id}${build.build_diff ? ` · Commit ${build.build_diff.head_sha.slice(0, 8)}` : ''}${coverage}${formalTime}`;
+      const updatedAt = report.mr ? report.projection.updated_at : build.updated_at;
+      const timeLabel = report.mr ? 'Coverage evidence updated' : 'Build report updated';
+      document.getElementById('updated-at').textContent = updatedAt ? `${timeLabel} ${new Date(updatedAt).toLocaleString('en-US')}` : '—';
     }
     function markedSummary(counts) {
       return `Uncovered: ${counts.uncovered}, including ${counts.marked_unreachable} Marked Unreachable`;

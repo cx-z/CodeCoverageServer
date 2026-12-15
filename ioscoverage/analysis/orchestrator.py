@@ -112,6 +112,9 @@ class CycleAnalysisOrchestrator:
             except CycleAnalysisOrchestrationError as error:
                 if error.code in ("current_build_not_found", "current_build_has_no_analyzable_runs"):
                     self._publish_independent_evidence(snapshot, staging_dir)
+                    raise CycleAnalysisOrchestrationError(
+                        "input_readiness", error.code, error.message, error.exit_code
+                    ) from error
                 raise
 
             stage = "run_validation"
@@ -290,9 +293,9 @@ class CycleAnalysisOrchestrator:
     def _publish_independent_evidence(self, snapshot, staging_dir):
         """Refreshes eligible Builds despite a missing/untested current formal Build.
 
-        Formal selection still fails with its existing code and retains the old
-        report. Successful independent results are available to the read-only MR
-        projection; one invalid Build does not suppress the others.
+        All eligible Builds are attempted even when one fails. Only a fully
+        successful pass permits an input-readiness outcome; an execution failure
+        remains visible while successful evidence and the old report survive.
         """
 
         records = []
@@ -317,6 +320,11 @@ class CycleAnalysisOrchestrator:
                     ValueError, OSError, sqlite3.Error) as error:
                 records.append({"build_id": build["id"], "status": "failed", "error": getattr(error, "code", "evidence_publication_failed")})
         self._write_json(staging_dir / "independent-builds.json", {"schema_version": 1, "builds": records})
+        failure = next((record for record in records if record["status"] == "failed"), None)
+        if failure is not None:
+            raise CycleAnalysisOrchestrationError(
+                "independent_build", failure["error"], "Independent Build coverage analysis failed"
+            )
 
     def _select_inputs(self, snapshot: Mapping[str, object]) -> Dict[str, object]:
         """Selects the current Build and all eligible historical Builds deterministically."""

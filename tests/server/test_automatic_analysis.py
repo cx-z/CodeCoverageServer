@@ -860,6 +860,30 @@ class AutomaticAnalysisHTTPTests(unittest.TestCase):
         self.assertEqual(self.workspace.request("GET", base)[0], 401)
         self.assertEqual(self.workspace.request("POST", base + "/retry")[0], 401)
 
+    def test_waiting_display_tracks_registration_without_rewriting_failed_attempt(self):
+        """A new package changes the label before any new generation or Run arrives."""
+
+        self.workspace.scheduler.shutdown(timeout=2)
+        store = self.workspace.server.config.coverage_store
+        store.update_cycle_head(self.workspace.cycle_id, {"schema_version": 1, "head_sha": "4" * 40})
+        states = self.workspace.state_store
+        states.request_analysis(self.workspace.cycle_id, "manual_retry")
+        generation = states.claim(self.workspace.cycle_id)
+        states.complete_failure(self.workspace.cycle_id, generation, "input_readiness",
+                                "current_build_not_found", "no ready Build matches Cycle.head_sha")
+        base = "/api/v1/cycles/{}/analysis".format(self.workspace.cycle_id)
+        before = self.workspace.request("GET", base, headers=self.workspace.auth())[1]
+        self.assertEqual((before["status"], before["display_status"]), ("failed", "waiting_build"))
+        build = str(uuid.uuid4())
+        self.workspace.register_direct(build, "4" * 40)
+        after = self.workspace.request("GET", base, headers=self.workspace.auth())[1]
+        self.assertEqual((after["status"], after["display_status"]), ("failed", "waiting_runs"))
+        self.assertEqual(after["requested_generation"], before["requested_generation"])
+        self.assertEqual(after["error"], before["error"])
+        self.workspace.upload_run(build_id=build)
+        queued = self.workspace.request("GET", base, headers=self.workspace.auth())[1]
+        self.assertEqual((queued["status"], queued["display_status"]), ("queued", "queued"))
+
     def test_retry_queues_and_coalesces_without_concurrency(self):
         """Accepts manual retry while running and schedules only the latest follow-up."""
 
@@ -916,6 +940,7 @@ class AutomaticAnalysisHTTPTests(unittest.TestCase):
         serialized = json.dumps(payload)
         self.assertNotIn(self.workspace.token, serialized)
         self.assertEqual(payload["error"]["code"], "fixture_analysis_failed")
+        self.assertEqual(payload["display_status"], "failed")
 
 
 class IOSInputTransactionTests(unittest.TestCase):
@@ -945,6 +970,24 @@ class IOSInputTransactionTests(unittest.TestCase):
             metadata, hashlib.sha256(payload).hexdigest(), metadata["run_id"] + suffix,
             io.BytesIO(payload), 1024,
         )
+
+    def test_current_readiness_uses_latest_ready_build_at_exact_head(self):
+        """Old Runs cannot make a newer untested package or another commit ready."""
+
+        self.assertEqual(self.store.get_current_build_readiness(self.cycle), 'waiting_build')
+        self.register()
+        self.assertEqual(self.store.get_current_build_readiness(self.cycle), 'waiting_runs')
+        self.upload(run_metadata(self.cycle, self.build))
+        self.assertIsNone(self.store.get_current_build_readiness(self.cycle))
+        self.build = str(uuid.uuid4())
+        with patch.object(self.store, '_utc_now', return_value='2099-01-01T00:00:00+00:00'):
+            self.register()
+        self.assertEqual(self.store.get_current_build_readiness(self.cycle), 'waiting_runs')
+        with sqlite3.connect(str(self.store.database_path)) as connection:
+            connection.execute("UPDATE builds SET artifact_state='invalid' WHERE id=?", (self.build,))
+        self.assertIsNone(self.store.get_current_build_readiness(self.cycle))
+        self.store.update_cycle_head(self.cycle, {'schema_version': 1, 'head_sha': '4' * 40})
+        self.assertEqual(self.store.get_current_build_readiness(self.cycle), 'waiting_build')
 
     def test_ios_only_store_queues_raw_and_indexed(self):
         from tests.aggregation_fixtures import indexed_metadata

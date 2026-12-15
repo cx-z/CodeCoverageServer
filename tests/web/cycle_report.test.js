@@ -67,6 +67,46 @@ test('latest MR counts and source are separate from formal build percentage', as
   assert.match(p.el('file-list').children[0].textContent, /No files match/);
 });
 
+test('waiting labels replace selection failure without changing coverage or selected details', async () => {
+  const p = page(); await p.tick(); const s = snapshot();
+  s.analysis = {status:'failed', display_status:'waiting_build'};
+  Object.assign(s.projection.summary, {covered:1248, uncovered:162, changed_line_coverage_percent:88.51});
+  await p.reply(s);
+  assert.equal(p.el('status-text').textContent, 'Waiting for Build');
+  assert.equal(p.el('status-dot').className, 'dot waiting_build');
+  assert.doesNotMatch(p.el('analysis-note').textContent, /failed/i);
+  assert.equal(p.el('percent').textContent, '88.51%');
+  const loading = p.run(`loadFile('${'f'.repeat(64)}')`);
+  await p.reply(detail(s)); await loading;
+  const refreshing = p.run('refresh()');
+  s.analysis.display_status = 'waiting_runs';
+  await p.reply(s); await refreshing;
+  assert.equal(p.el('status-text').textContent, 'Waiting for Test Data');
+  assert.match(p.el('analysis-note').textContent, /current Build.*verified coverage/);
+  assert.equal(p.el('detail').children[0].children[3].textContent, 'latest documentation');
+  // The admin endpoint retains raw failure diagnostics but uses the same label.
+  p.run("setStatus({status:'failed',display_status:'waiting_runs',error:{code:'current_build_not_found'}})");
+  assert.equal(p.el('status-text').textContent, 'Waiting for Test Data');
+  assert.doesNotMatch(p.el('analysis-note').textContent, /failed|current_build_not_found/i);
+  p.run("setStatus({status:'failed',display_status:'failed',error:{code:'llvm_export_failed'}})");
+  assert.equal(p.el('status-text').textContent, 'Failed');
+  assert.match(p.el('analysis-note').textContent, /llvm_export_failed/);
+  assert.equal(p.el('percent').textContent, '88.51%');
+});
+
+test('waiting input labels keep queued and running attempts visible and diff-only wording accurate', async () => {
+  const p = page(); await p.tick(); const s = snapshot();
+  Object.assign(s, {status:'diff_only',report:null,build_count:0});
+  s.analysis = {status:'failed',display_status:'waiting_build'};
+  await p.reply(s);
+  assert.equal(p.el('status-text').textContent, 'Waiting for Build');
+  assert.match(p.el('analysis-note').textContent, /showing diff only/);
+  for (const [status, label] of [['queued','Queued'],['running','Analyzing'],['succeeded','Completed']]) {
+    p.run(`setStatus({status:'${status}',display_status:'${status}'})`);
+    assert.equal(p.el('status-text').textContent, label);
+  }
+});
+
 test('Android labels and root-isolated Build sources retain their own detail endpoint', async () => {
   const p = page(); await p.tick(); const s = snapshot();
   const file = {file_id:'e'.repeat(64), repo_relative_path:'Guide.md', source_root_id:'embedded-library',
@@ -260,12 +300,27 @@ test('expiry recovery never overrides a newer user selection', async () => {
   assert.equal(p.el('detail').children[0].children[3].textContent, 'newer click');
 });
 
-test('analysis timestamps remain separate from immutable report publication time', async () => {
-  const p = page(); await p.tick(); await p.reply(snapshot());
+test('MR evidence time advances independently of formal report and failed-attempt times', async () => {
+  const p = page(); await p.tick(); const s = snapshot();
+  s.projection.updated_at = '2026-01-02T06:00:00Z';
+  await p.reply(s);
   const before = p.el('updated-at').textContent;
+  assert.equal(before, `Coverage evidence updated ${new Date(s.projection.updated_at).toLocaleString('en-US')}`);
+  assert.match(p.el('build-report-meta').textContent, new RegExp('Updated '));
+  assert.ok(p.el('build-report-meta').textContent.includes(new Date(s.report.updated_at).toLocaleString('en-US')));
   p.run("setStatus({status:'running',requested_at:'2026-02-01T01:00:00Z',started_at:'2026-02-01T01:01:00Z'})");
   assert.match(p.el('analysis-times').textContent, /Requested.*Started/);
   assert.equal(p.el('updated-at').textContent, before);
+  const refreshing = p.run('refresh()');
+  s.projection.updated_at = '2026-01-02T09:00:00Z';
+  await p.reply(s); await refreshing;
+  assert.equal(p.el('updated-at').textContent, `Coverage evidence updated ${new Date(s.projection.updated_at).toLocaleString('en-US')}`);
+  assert.equal(p.el('percent').textContent, '—');
+  assert.ok(p.el('build-report-meta').textContent.includes(new Date(s.report.updated_at).toLocaleString('en-US')));
+  const fallback = p.run('refresh()');
+  await p.reply({can_annotate:false, projection:null, status:'page_version_unverified'});
+  await p.reply({...s.report, files:s.projection.files}); await fallback;
+  assert.equal(p.el('updated-at').textContent, `Build report updated ${new Date(s.report.updated_at).toLocaleString('en-US')}`);
 });
 
 function diffOnly() {
@@ -281,7 +336,7 @@ test('no-build Cycle displays verified diff and source without reading formal re
   assert.equal(p.el('content').hidden, false);
   assert.equal(p.el('percent').textContent, '—');
   assert.equal(p.el('status-text').textContent, 'Diff Only');
-  assert.equal(p.el('updated-at').textContent, 'No Build report yet');
+  assert.equal(p.el('updated-at').textContent, 'No coverage evidence yet');
   assert.match(p.el('report-notice').textContent, /No Build package yet/);
   assert.doesNotMatch(p.el('build-report-meta').textContent, /old-build|99.83/);
   assert.equal(p.calls.some(path => path.endsWith('/report')), false);

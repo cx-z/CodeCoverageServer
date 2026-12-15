@@ -417,7 +417,11 @@ class CycleAnalysisOrchestratorTests(unittest.TestCase):
 
         with sqlite3.connect(str(self.workspace.database)) as connection:
             connection.execute("UPDATE coverage_cycles SET head_sha = ?", ("9" * 40,))
-        self._assert_failure(self.workspace.orchestrator()[0], "build_selection", "current_build_not_found")
+        orchestrator = self.workspace.orchestrator()[0]
+        # Completion validation is exercised by the independent-evidence integration tests.
+        with patch.object(orchestrator, '_publish_independent_evidence') as publish:
+            self._assert_failure(orchestrator, "input_readiness", "current_build_not_found")
+        publish.assert_called_once()
 
     def test_no_run_build_records_skip_reason(self):
         """Keeps the empty Build visible as no_analyzable_runs evidence."""
@@ -643,7 +647,10 @@ class CycleAnalysisOrchestratorTests(unittest.TestCase):
 
         with sqlite3.connect(str(self.workspace.database)) as connection:
             connection.execute("UPDATE runs SET analyzable = 0 WHERE build_id = ?", (self.workspace.build_c,))
-        self._assert_failure(self.workspace.orchestrator()[0], "build_selection", "current_build_has_no_analyzable_runs")
+        orchestrator = self.workspace.orchestrator()[0]
+        with patch.object(orchestrator, '_publish_independent_evidence') as publish:
+            self._assert_failure(orchestrator, "input_readiness", "current_build_has_no_analyzable_runs")
+        publish.assert_called_once()
 
     def test_future_build_is_recorded_as_skipped(self):
         """Excludes and explains a ready Build created after the selected current Build."""

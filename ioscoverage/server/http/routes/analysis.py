@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from ioscoverage.analysis.scheduler import AnalysisSchedulerError
+from ioscoverage.server.analysis_display import analysis_display_status
 from ioscoverage.integrations.gitlab_mr import GitLabMRClientError
 from ioscoverage.integrations.xcode_artifacts import ArtifactValidationError
 from ioscoverage.storage.analysis_state import AnalysisStateStoreError
@@ -125,6 +126,8 @@ class AnalysisRoutesMixin:
         return {
             "cycle_id": state["cycle_id"],
             "status": state["status"],
+            "display_status": analysis_display_status(
+                state, self.config.coverage_store),
             "requested_generation": state["requested_generation"],
             "completed_generation": state["completed_generation"],
             "attempt_count": state["attempt_count"],

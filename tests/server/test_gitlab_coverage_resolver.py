@@ -94,6 +94,11 @@ class FakeCoverageStore:
         self.calls.append(("get_build", build_id))
         return dict(self.build)
 
+    def get_current_build_readiness(self, cycle_id):
+        """Leaves synthetic report fixtures ready unless a test overrides inputs."""
+
+        return None
+
 
 class FakeAnalysisStateStore:
     """Returns a configurable scheduler snapshot without mutation methods."""

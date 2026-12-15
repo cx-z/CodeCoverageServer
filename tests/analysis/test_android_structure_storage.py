@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from types import SimpleNamespace
@@ -253,6 +254,10 @@ class AndroidStructureStorageTests(unittest.TestCase):
         """Exercise production publication; substitute only archive/tool/diff boundaries."""
         self._assert_analyzer_publication_and_replay()
 
+    def test_android_input_wait_uses_completed_engine_pass_for_upload_and_manual_retry(self):
+        """JaCoCo success and failure have the same display semantics for both triggers."""
+        self._assert_analyzer_publication_and_replay(waiting_display=True)
+
     def test_stream_failure_preserves_success_and_recovers_without_java(self):
         """Fail fsync in the real streamed producer, retaining the prior publication."""
         self._assert_analyzer_publication_and_replay(formal_stream_failure=True)
@@ -296,7 +301,8 @@ class AndroidStructureStorageTests(unittest.TestCase):
             self._assert_analyzer_publication_and_replay(source_projection=True)
 
     def _assert_analyzer_publication_and_replay(self, raw_size=None, damaged=None, formal_stream_failure=False,
-                                                raw_stream_failure=False, source_projection=False, helper_exit=0):
+                                                raw_stream_failure=False, source_projection=False, helper_exit=0,
+                                                waiting_display=False):
         """Run publication/recovery with ordinary, oversized or failed-stream evidence."""
         from ioscoverage.analysis.android.analyzer import AndroidCycleAnalyzer
         from ioscoverage.analysis.command_runner import EvidenceCommandRunner
@@ -404,6 +410,9 @@ class AndroidStructureStorageTests(unittest.TestCase):
             with patch.object(analyzer,'_diff',side_effect=AssertionError('independent diff ran')), \
                     patch('ioscoverage.analysis.android.analyzer.publish_sources',side_effect=AssertionError('independent source presentation ran')):
                 independent = analyzer._analyze(snapshot,independent=True)
+            if waiting_display:
+                self._assert_android_input_wait(analyzer, snapshot, config)
+                return
             for name in ('formal-line-evidence.json','cumulative-line-coverage.json','build-source-files'):
                 self.assertFalse((independent.output_directory/name).exists())
             for name in ('lines','per_file','changed_line_coverage_percent','build_source_files'):
@@ -520,6 +529,7 @@ class AndroidStructureStorageTests(unittest.TestCase):
             with self.assertRaises(CycleAnalysisOrchestrationError) as failed:
                 analyzer.analyze(absent)
             self.assertEqual(failed.exception.code, 'current_build_not_found')
+            self.assertEqual(failed.exception.stage, 'input_readiness')
             self.assertIn('--skip-method-structure',invoked.call_args.args[2])
             self.assertEqual(file_identity(result.output_directory/'complete.json'),old_formal)
             if formal_stream_failure:
@@ -545,6 +555,71 @@ class AndroidStructureStorageTests(unittest.TestCase):
             self.assertEqual(file_identity(result.output_directory/'complete.json'),old_formal)
             self.assertEqual(len(list((self.root/'analysis/android-build'/cycle/build_id).glob('*/complete.json'))),2)
 
+
+    def _assert_android_input_wait(self, analyzer, snapshot, config):
+        """Use real Android publication/reader, SQLite and scheduler around controlled tools."""
+        from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrationError
+        from ioscoverage.analysis.scheduler import AnalysisScheduler
+        from ioscoverage.storage.analysis_state import AnalysisStateStore
+        from ioscoverage.storage.android_evidence import references, load
+        from ioscoverage.server.analysis_display import analysis_display_status
+
+        cycle = snapshot['cycle']['id']
+        run = snapshot['runs'][0]['id']
+        with sqlite3.connect(config.database_path) as connection:
+            connection.execute('CREATE TABLE coverage_cycles (id TEXT PRIMARY KEY)')
+            connection.execute('INSERT INTO coverage_cycles VALUES (?)', (cycle,))
+        states = AnalysisStateStore(config.database_path)
+        absent = dict(snapshot, cycle=dict(snapshot['cycle'], head_sha='e'*40))
+        current = absent
+        scheduler = AnalysisScheduler(states, lambda: SimpleNamespace(analyze=lambda _: analyzer.analyze(current)))
+        scheduler.start()
+        generation = 0
+
+        def attempt(trigger):
+            """Wait for one actual durable attempt before changing the next snapshot."""
+            nonlocal generation
+            generation += 1
+            scheduler.request_analysis(cycle, trigger, run if trigger == 'run_uploaded' else None)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                state = states.get_state(cycle)
+                if state['completed_generation'] == generation:
+                    return state
+                time.sleep(.01)
+            self.fail('Android input-readiness attempt did not finish')
+
+        try:
+            for trigger in ('run_uploaded', 'manual_retry'):
+                state = attempt(trigger)
+                self.assertEqual((state['error_stage'], state['error_code']),
+                                 ('input_readiness', 'current_build_not_found'))
+                coverage = SimpleNamespace(get_current_build_readiness=lambda _: 'waiting_build')
+                self.assertEqual(analysis_display_status(state, coverage), 'waiting_build')
+            store = CoverageReportStore(self.root/'analysis', states)
+            evidence = [load(store, cycle, ref) for ref in references(store.analysis_root, cycle)]
+            self.assertTrue(any(run in [r['id'] for r in item['inputs']['runs']] for item in evidence))
+            self.assertFalse((store.analysis_root/'build-evidence').exists())
+            # A ready but untested new head is also certified only after old evidence succeeds.
+            newer_manifest = dict(json.loads(snapshot['builds'][0]['manifest_json']),
+                                  build_id=str(uuid.uuid4()), git_sha='e'*40)
+            newer = dict(snapshot['builds'][0], id=newer_manifest['build_id'], git_sha='e'*40,
+                         manifest_json=encoded(newer_manifest).decode(), manifest_sha256=identity(newer_manifest),
+                         created_at='2026-01-02')
+            current = dict(absent, builds=[*snapshot['builds'], newer])
+            state = attempt('run_uploaded')
+            self.assertEqual((state['error_stage'], state['error_code']),
+                             ('input_readiness', 'current_build_has_no_analyzable_runs'))
+            self.assertEqual(analysis_display_status(state, SimpleNamespace(
+                get_current_build_readiness=lambda _: 'waiting_runs')), 'waiting_runs')
+            for trigger in ('run_uploaded', 'manual_retry'):
+                with patch.object(analyzer, '_analyze', side_effect=CycleAnalysisOrchestrationError(
+                        'android_analysis', 'android_helper_failed', 'controlled helper failure')):
+                    state = attempt(trigger)
+                self.assertEqual(state['error_code'], 'android_helper_failed')
+                self.assertEqual(analysis_display_status(state, coverage), 'failed')
+        finally:
+            scheduler.shutdown(timeout=5)
 
     def _assert_source_projection(self, analyzer, snapshot, result, directory, inputs, helper):
         """Verify equivalent detail, immutable replay, and rejection of damaged dependencies."""

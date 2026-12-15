@@ -10,11 +10,13 @@ from types import SimpleNamespace
 
 from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrator
 from ioscoverage.analysis.scheduler import AnalysisScheduler
-from ioscoverage.analysis.single_build.analyzer import AnalysisConfiguration
+from ioscoverage.analysis.single_build.analyzer import AnalysisConfiguration, SingleBuildAnalysisError
 from ioscoverage.analysis.mr_presentation import MergeRequestPresentation
 from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.analysis_paths import resolve_result_path
 from ioscoverage.storage.reports import CoverageReportStore
+from ioscoverage.storage.coverage_store import CoverageStore
+from ioscoverage.server.analysis_display import analysis_display_status
 from tests.analysis import test_mr_presentation as mapping_fixtures
 from tests.analysis.test_orchestrator import OrchestrationWorkspace, FakeDiffAnalyzer, FakeCycleAnalyzer, sha, write_json
 
@@ -29,6 +31,7 @@ class IndependentMREvidenceTests(unittest.TestCase):
         self.workspace = OrchestrationWorkspace()
         self.ws = self.workspace
         self.calls = []
+        self.failures = {}
         with sqlite3.connect(str(self.ws.database)) as db:
             db.execute("UPDATE builds SET artifact_state='invalid' WHERE id!=?",(self.ws.build_a,))
         self._set_build(self.ws.build_a,self.mapping.a)
@@ -102,6 +105,8 @@ class IndependentMREvidenceTests(unittest.TestCase):
     def _single(self, cycle_id, build_id, run_ids):
         """Emits a full completion-bound export whose new A Run adds execution hits."""
         self.calls.append((build_id,tuple(run_ids)))
+        if build_id in self.failures:
+            raise SingleBuildAnalysisError(self.failures[build_id], 'controlled independent failure')
         identity=sha({'cycle':cycle_id,'build':build_id,'runs':run_ids})
         directory=self.ws.analysis/'single-build'/build_id/identity
         directory.mkdir(parents=True,exist_ok=True)
@@ -139,6 +144,20 @@ class IndependentMREvidenceTests(unittest.TestCase):
         self.scheduler.request_analysis(self.ws.cycle_id,'run_uploaded',new_run)
         state=self._completed(2)
         self.assertEqual(state['error_code'],'current_build_has_no_analyzable_runs' if untested_b else 'current_build_not_found')
+        coverage = object.__new__(CoverageStore)
+        coverage.database_path = self.ws.database
+        self.assertEqual(state['error_stage'], 'input_readiness')
+        self.assertEqual(analysis_display_status(state, coverage),
+                         'waiting_runs' if untested_b else 'waiting_build')
+        # Registration without a Run must refresh the label without a new generation.
+        if not untested_b:
+            self._set_build(self.ws.build_b, target)
+            with sqlite3.connect(str(self.ws.database)) as db:
+                db.execute('DELETE FROM runs WHERE build_id=?', (self.ws.build_b,))
+            self.assertEqual(analysis_display_status(state, coverage), 'waiting_runs')
+        self.assertEqual(analysis_display_status({**state, 'error_stage': 'build_selection'}, coverage), 'failed')
+        self.assertEqual(analysis_display_status({**state, 'error_code': 'llvm_export_failed'},
+                                               coverage), 'failed')
         self.assertEqual(state['latest_success_orchestration_sha256'],self.initial['latest_success_orchestration_sha256'])
         self.assertEqual({path.name:path.read_bytes() for path in self.formal_directory.iterdir() if path.is_file()},self.formal_bytes)
         references=self.reports.get_mr_evidence_references(self.ws.cycle_id,self.report)
@@ -157,6 +176,7 @@ class IndependentMREvidenceTests(unittest.TestCase):
         self.scheduler.request_analysis(self.ws.cycle_id,'manual_retry')
         state=self._completed(3)
         self.assertEqual(state['status'],'succeeded')
+        self.assertEqual(analysis_display_status(state, coverage), 'succeeded')
         report={'orchestration_input_sha256':state['latest_success_orchestration_sha256']}
         self.assertEqual(self.reports.get_mr_evidence_references(self.ws.cycle_id,report),[])
 
@@ -167,3 +187,51 @@ class IndependentMREvidenceTests(unittest.TestCase):
     def test_review_A_upload_with_untested_current_build(self):
         """A built-but-untested B does not block A or acquire execution evidence."""
         self._continued_A_upload(True)
+
+    def test_manual_retry_failure_cannot_be_hidden_by_old_successful_evidence(self):
+        """No latest Run does not authorize a waiting label after an LLVM failure."""
+
+        self._head(self.mapping.commit({'File.swift': self.mapping.original.replace('execute_08()', 'changed_08()')}))
+        self.failures[self.ws.build_a] = 'llvm_export_failed'
+        self.scheduler.request_analysis(self.ws.cycle_id, 'manual_retry')
+        state = self._completed(2)
+        coverage = object.__new__(CoverageStore)
+        coverage.database_path = self.ws.database
+        self.assertIsNone(state['latest_run_id'])
+        self.assertEqual((state['error_stage'], state['error_code']), ('independent_build', 'llvm_export_failed'))
+        self.assertEqual(analysis_display_status(state, coverage), 'failed')
+        self.assertEqual(state['latest_success_generation'], 1)
+        self.failures.clear()
+        self.scheduler.request_analysis(self.ws.cycle_id, 'manual_retry')
+        recovered = self._completed(3)
+        self.assertEqual(recovered['error_stage'], 'input_readiness')
+        self.assertEqual(analysis_display_status(recovered, coverage), 'waiting_build')
+
+    def test_latest_run_success_cannot_hide_another_independent_build_failure(self):
+        """Successful A publication survives, while B's real error remains Failed."""
+
+        self._set_build(self.ws.build_b, self.mapping.a)
+        self._head(self.mapping.commit({'File.swift': self.mapping.original.replace('execute_08()', 'changed_08()')}))
+        new_run = '10000000-0000-4000-8000-000000000002'
+        self.ws.add_run(self.ws.build_a, new_run, b'A2')
+        self.failures[self.ws.build_b] = 'llvm_export_failed'
+        self.scheduler.request_analysis(self.ws.cycle_id, 'run_uploaded', new_run)
+        state = self._completed(2)
+        coverage = object.__new__(CoverageStore)
+        coverage.database_path = self.ws.database
+        self.assertEqual((state['error_stage'], state['error_code']), ('independent_build', 'llvm_export_failed'))
+        self.assertEqual(analysis_display_status(state, coverage), 'failed')
+        references = self.reports.get_mr_evidence_references(self.ws.cycle_id, self.report)
+        evidence = self.reports.get_mr_evidence(self.ws.cycle_id, self.report, references)
+        self.assertTrue(any(new_run in [r['run_id'] for r in item.get('inputs', {}).get('runs', [])]
+                            for item in evidence))
+        self.assertEqual(state['latest_success_generation'], 1)
+        # Failure of the first Build must not prevent the next Build's publication.
+        self.failures = {self.ws.build_a: 'llvm_export_failed'}
+        self.scheduler.request_analysis(self.ws.cycle_id, 'manual_retry')
+        state = self._completed(3)
+        self.assertEqual(analysis_display_status(state, coverage), 'failed')
+        references = self.reports.get_mr_evidence_references(self.ws.cycle_id, self.report)
+        evidence = self.reports.get_mr_evidence(self.ws.cycle_id, self.report, references)
+        self.assertTrue(any(item['build_id'] == self.ws.build_b and item.get('payload') is not None
+                            for item in evidence))

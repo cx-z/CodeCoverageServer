@@ -411,6 +411,49 @@ class PresentationProtocolTests(unittest.TestCase):
         self.assertIsNone(result['projection'])
         self.assertEqual(result['status'], 'page_version_unverified')
 
+    def test_cycle_waiting_label_refreshes_without_rebinding_coverage_or_extension_status(self):
+        """Cycle-only labels use live readiness while raw attempt/protocol identities remain stable."""
+
+        self.f.state_store.state.update(status='failed', error_stage='input_readiness',
+            error_code='current_build_not_found', latest_run_id=None)
+        self.f.coverage.get_current_build_readiness = lambda cycle: 'waiting_build'
+        before = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)
+        self.assertEqual(before['analysis']['display_status'], 'waiting_build')
+        self.f.coverage.get_current_build_readiness = lambda cycle: 'waiting_runs'
+        after = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)
+        self.assertEqual(after['analysis']['display_status'], 'waiting_runs')
+        self.assertEqual(after['analysis']['status'], 'failed')
+        self.assertEqual(after['presentation_id'], before['presentation_id'])
+        self.assertEqual(after['projection'], before['projection'])
+        extension = self.f.resolver.resolve_presentation(MR_URL, '123')
+        self.assertEqual(extension['status'], 'analysis_failed')
+        self.assertNotIn('display_status', extension['analysis'])
+
+    def test_cycle_evidence_time_includes_new_independent_analysis_without_changing_formal_time(self):
+        """A failed formal attempt may still update the completed MR evidence timestamp."""
+
+        self.f.state_store.state.update(status='failed', completed_at='2099-01-01T00:00:00Z')
+        before = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)
+        formal_time = before['report']['updated_at']
+        self.assertEqual(before['projection']['updated_at'], formal_time)
+        self.f.report_store.get_mr_evidence_references = lambda *args: [dict(build_id=self.f.build_id, input_set_sha256='1'*64)]
+        latest = '2026-09-09T18:00:00+08:00'
+        self.f.report_store.get_mr_evidence = lambda *args: [
+            dict(payload={}, updated_at=latest),
+            dict(payload=None, updated_at='2099-01-01T00:00:00Z', error='evidence_unavailable'),
+            dict(payload={}, updated_at='2026-09-09T15:00:00+08:00'),
+            dict(payload={}, updated_at='2026-09-09T22:00:00+14:00'),
+            dict(payload={}, updated_at='invalid'), dict(payload={}, updated_at='2099-01-01T00:00:00')]
+        after = self.f.resolver.resolve_cycle_presentation(self.f.cycle_id)
+        self.assertEqual(after['projection']['updated_at'], latest)
+        self.assertEqual(after['report'], before['report'])
+        self.assertEqual(after['projection']['summary'], before['projection']['summary'])
+        self.assertNotEqual(after['presentation_id'], before['presentation_id'])
+        # Warm polling reuses the evidence snapshot and never substitutes poll time.
+        self.assertEqual(self.f.resolver.resolve_cycle_presentation(self.f.cycle_id), after)
+        extension = self.f.resolver.resolve_presentation(MR_URL, '123')
+        self.assertNotIn('updated_at', extension['projection'])
+
     def test_cycle_version_race_no_report_and_expired_details_fail_closed(self):
         """A moving MR or missing report cannot expose old data as the latest projection."""
         self.page_diff['head_sha'] = 'e' * 40

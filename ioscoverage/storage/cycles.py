@@ -261,6 +261,32 @@ class CycleStoreMixin:
         if row is None:
             raise CoverageStoreError("cycle_not_found", "cycle_id is not registered")
         return self._project_cycle_row(row)
+    def get_current_build_readiness(self, cycle_id: str) -> Optional[str]:
+        """Reads current-head package and Run availability in one SQLite snapshot."""
+
+        cycle_id = self._require_uuid_value(cycle_id, "cycle_id")
+        with self._database() as connection:
+            row = connection.execute(
+                """
+                SELECT b.id, EXISTS (
+                    SELECT 1 FROM runs r WHERE r.build_id = b.id AND r.cycle_id = c.id
+                    AND r.state = 'uploaded' AND r.analyzable = 1
+                    AND (r.error_message IS NULL OR r.error_message = '')
+                ) AS has_runs
+                FROM coverage_cycles c LEFT JOIN builds b ON b.id = (
+                    SELECT candidate.id FROM builds candidate
+                    WHERE candidate.cycle_id = c.id AND candidate.git_sha = c.head_sha
+                    AND candidate.artifact_state = 'ready'
+                    ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
+                ) WHERE c.id = ?
+                """, (cycle_id,),
+            ).fetchone()
+        if row is None:
+            raise CoverageStoreError("cycle_not_found", "cycle_id is not registered")
+        if row["id"] is None:
+            return "waiting_build"
+        return None if row["has_runs"] else "waiting_runs"
+
     def list_cycles(self) -> List[Dict[str, object]]:
         """Returns cycles newest first with stable summary fields."""
 

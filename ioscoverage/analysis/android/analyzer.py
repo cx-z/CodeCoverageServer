@@ -62,7 +62,12 @@ class AndroidCycleAnalyzer:
                                 completion_sha=file_identity(directory/'complete.json')['sha256'],
                                 manifest=json.loads(build['manifest_json'])))
         if selected is None:
-            raise CycleAnalysisOrchestrationError('build_selection','current_build_not_found','No ready current Android Build')
+            raise CycleAnalysisOrchestrationError('input_readiness','current_build_not_found','No ready current Android Build')
+        if not any(r['build_id'] == selected['id'] and r['cycle_id'] == cycle['id'] and
+                   r['state'] == 'uploaded' and r['analyzable'] and not r['error_message']
+                   for r in snapshot['runs']):
+            raise CycleAnalysisOrchestrationError('input_readiness','current_build_has_no_analyzable_runs',
+                                                 'Current Android Build has no uploaded Runs')
         manifest = json.loads(selected['manifest_json'])
         history = [e for e in entries if e['build_id'] != selected['id'] and all(e['manifest'][k] == manifest[k]
                    for k in ('variant','application_id','process_scope','scope_policy','jacoco_version'))]

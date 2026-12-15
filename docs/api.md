@@ -466,10 +466,13 @@ POST /api/v1/cycles/<cycle_id>/analysis/retry
 
 GET 对从未请求分析的已知 Cycle 返回 HTTP 200 和显式 `idle`；queued、running、failed 时仍保留上一次成功引用：
 
+响应另有 `display_status`，默认等于 `status`。只有分析引擎完成本轮全部独立 Build 校验、分析和发布后，以 `error.stage: input_readiness` 返回缺少当前 Build/有效 Run 的错误时，才分别显示 `waiting_build` / `waiting_runs`。按最新就绪且精确匹配 head 的 Build 判断，不回退到旧提交或同提交较早的包。任一独立执行失败必须保留 Failed；LLVM 保留其他成功发布结果并以 `independent_build` 返回实际错误码，Android 按自身执行错误传播。手动重试与 Run 触发使用同一规则，不依赖 latest_run_id 或 LLVM/JaCoCo 证据目录猜测成功。历史 `build_selection` 记录无法证明本轮全部成功，保持 Failed，需正常新输入或显式重试重新建立结果。idle/succeeded/queued/running 不改写。显示读取不修改持久化状态、错误、报告或 generation；已确认等待的状态在注册新 Build 后可转为等待数据，无需再分析。Cycle `mr-presentation` 摘要的 `analysis` 同样提供此字段，扩展 POST 协议保持不变。
+
 ```json
 {
   "cycle_id": "<cycle_id>",
   "status": "succeeded",
+  "display_status": "succeeded",
   "requested_generation": 1,
   "completed_generation": 1,
   "attempt_count": 1,
@@ -551,6 +554,8 @@ GET /api/v1/cycles/<cycle_id>/mr-presentation?page_version=<id>&presentation_id=
 ```
 
 鉴权沿用 report 的只读边界（`anonymous_read=true` 时允许匿名，否则要求有效身份；无效 Bearer 始终拒绝）。摘要请求不接受 query；详情必须恰好提供上述三个参数各一次。Cycle 关联的 MR URL 由服务端读取，浏览器不能指定 Git SHA、MR URL、仓库或文件路径。
+
+有成功报告的 Cycle MR 摘要另含 `projection.updated_at`：该不可变展示所纳入的正式报告及成功加载的 Build 证据中，最新的有效完成时间；独立 Build 分析完成可推进此时间，而不推进 `report.updated_at` 或正式报告 generation。它表示覆盖证据更新，不表示当前提交已构建或覆盖率发生变化。错误/缺失证据、失败任务结束、上传接收和轮询时间不参与。无有效时间时为 null；diff-only 不提供证据时间。页面顶部显示此时间，正式报告时间保留在 Build 信息中；扩展 POST 响应字段不变。
 
 摘要返回与 schema 2 相同的投影形状；Cycle GET 保留当前 MR 比例，扩展 POST 的非严格匹配摘要与详情在输出边界保持旧版分类口径，转换只作用于请求副本。Cycle 网页在共享基础投影上附加人工标注，并签发独立的展示 ID。服务端发现最新 GitLab diff ID，并验证其完整三 SHA 与当前 MR 一致后，复用现有投影和缓存。详情按同一 Cycle 和已签发的不可变身份读取；过期返回 `presentation_expired`，必须重新取摘要。映射行额外提供固定目标提交的 `source_text`，源码不可读时保持 unknown。正式报告内容、时间、百分比和编译分母不随此读取改变；有成功报告的 MR 投影按当前 `covered / (covered + uncovered)` 计算百分比，分母为 0 时为 null。没有关联 MR 的历史 Cycle 返回 `status:build_report`、空 MR/投影 ID 和正式报告投影，其详情继续使用原 report/file API。Cycle 浏览器遇到不支持的 MR 状态、无法验证的 MR 版本或 GitLab/网络故障时，也会独立调用正式 `/report` 与 file API 保留构建报告浏览，并明确标注当前不是最新 MR diff；该浏览器回退不改变 MR resolver 的拒绝标注语义或正式报告口径。
 

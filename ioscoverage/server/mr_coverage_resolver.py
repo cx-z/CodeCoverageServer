@@ -11,6 +11,7 @@ import sqlite3
 from concurrent.futures import Future
 from contextlib import nullcontext
 from collections import OrderedDict
+from datetime import datetime
 
 from ioscoverage.analysis.mr_presentation import MergeRequestPresentation, LOCAL_ERRORS
 from typing import Dict, Mapping, Optional
@@ -23,6 +24,7 @@ from ioscoverage.integrations.gitlab_mr import (
     normalize_mr_url,
 )
 from ioscoverage.server.mr_mark_presentation import apply_mark_action, attach_marks
+from ioscoverage.server.analysis_display import analysis_display_status
 from ioscoverage.storage.analysis_state import AnalysisStateStore, AnalysisStateStoreError
 from ioscoverage.storage.coverage_store import CoverageStore, CoverageStoreError
 from ioscoverage.storage.mr_line_state import MRLineState
@@ -106,7 +108,7 @@ class MergeRequestCoverageResolver:
         cycle = self.coverage_store.find_cycle_by_merge_request(merge_request.project, merge_request.iid)
         return ("cycle_not_found" if cycle is None else None), document, cycle
 
-    def _resolve_report(self, status, mr_document, cycle, *, for_presentation):
+    def _resolve_report(self, status, mr_document, cycle, *, for_presentation, cycle_web=False):
         """Combines the lookup result with the latest successful formal report."""
 
         if cycle is None:
@@ -118,6 +120,8 @@ class MergeRequestCoverageResolver:
         except AnalysisStateStoreError as error:
             raise CoverageReportError("report_identity_mismatch", "Analysis state is invalid") from error
         analysis = self._analysis_document(state)
+        if cycle_web:
+            analysis["display_status"] = analysis_display_status(state, self.coverage_store)
         if state.get("latest_success_generation") is None:
             if state.get("status") in PENDING_ANALYSIS_STATUSES:
                 status, should_poll = "analysis_pending", True
@@ -200,7 +204,7 @@ class MergeRequestCoverageResolver:
                 newer = observer.observe(cycle_id, version["id"], version["diff"])
         if observer is not None and verified:
             observer.refresh(cycle_id, cycle["project"], newer)
-        result = self._resolve_report(status, mr, matched, for_presentation=True)
+        result = self._resolve_report(status, mr, matched, for_presentation=True, cycle_web=True)
         if version is None:
             return {**result, "schema_version": 2, "page_version": None,
                     "presentation_id": None, "projection": None}
@@ -429,6 +433,7 @@ class MergeRequestCoverageResolver:
                     {"build_id": report["current_build_id"], **published}, **projection_options)
             except LOCAL_ERRORS as error:
                 raise CoverageReportError("mr_data_unavailable", "Current MR Git data is unavailable") from error
+            snapshot = {**snapshot, "coverage_updated_at": self._coverage_updated_at(report, evidence)}
             if any(item.get('selection_retryable') for item in evidence):
                 snapshot = {**snapshot, 'retryable': True, '_selection_retryable': True}
             if discovery_failed:
@@ -463,6 +468,8 @@ class MergeRequestCoverageResolver:
         # No identity is inferred from generation alone, including base/start-only changes.
         result["presentation_id"] = presentation_id
         result["projection"] = copy.deepcopy({field: snapshot[field] for field in ("files", "summary", "strict_match")})
+        if cycle_web:
+            result["projection"]["updated_at"] = snapshot.get("coverage_updated_at")
         result["can_annotate"] = True
         result["should_poll"] = True
         analysis_status = result["analysis"]["status"]
@@ -600,6 +607,24 @@ class MergeRequestCoverageResolver:
         }
         if any(report.get(field) != value for field, value in expected.items()):
             raise CoverageReportError("report_identity_mismatch", "Report identity changed")
+
+    @staticmethod
+    def _coverage_updated_at(report, evidence):
+        """Dates the verified evidence snapshot without using request or failed-attempt time."""
+
+        values = [report.get("updated_at"), *(item.get("updated_at") for item in evidence
+                  if item.get("payload") is not None and not item.get("error"))]
+        dated = []
+        for value in values:
+            if not isinstance(value, str):
+                continue
+            try:
+                instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if instant.tzinfo is not None:
+                dated.append((instant, value))
+        return max(dated, key=lambda item: item[0], default=(None, None))[1]
 
     def _analysis_document(self, state: Mapping[str, object]) -> Dict[str, object]:
         """Projects only the scheduler fields needed by a polling browser client."""

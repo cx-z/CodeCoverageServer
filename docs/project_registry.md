@@ -2,6 +2,8 @@
 
 `<runtime_root>/config/projects.json` 是服务启动时一次性加载的只读项目注册表：
 
+服务端可登记 iOS / LLVM 和 Android / JaCoCo 项目。下例为兼容的 iOS schema 1；双平台使用 schema 2，每个项目显式声明 `platform` 与 `coverage_engine`。Android 使用 `allowed_application_ids`，不填写 iOS 的 Bundle ID 或编译目录白名单；完整字段与平台身份约束见 [Android 协议](android_protocol.md#registry-and-database)。
+
 以下内容是完全虚构的公开示例。实际仓库路径、GitLab 地址、项目名称和 Bundle ID 只属于部署数据，不得写入源码仓库的 `config/`、测试或文档。
 
 ```json

@@ -1,4 +1,6 @@
-# iOS Coverage Platform server agent routing
+# CodeCoverageServer agent routing
+
+The shared Python/SQLite server in [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub) owns iOS / LLVM and Android / JaCoCo ingestion, platform-specific analysis, Git diff mapping, Web reports and read-only extension APIs. Follow the local knowledge routes below; Go is not implemented.
 
 - Start every task by reading `knowledge/README.md`.
 - Follow its routing table and read only the relevant module and workflow documents.

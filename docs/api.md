@@ -1,10 +1,12 @@
-# iOS Coverage Platform HTTP API
+# CodeCoverageServer HTTP API
 
 实现定位从 [知识库入口](../knowledge/README.md) 开始；本文件继续作为 HTTP 路径、字段、状态码和错误码的事实源。
 
-协议版本：`schema_version = 1`。服务根地址为 `http://<Mac-LAN-IP>:8765`；当前局域网 IP 以启动脚本输出为准。`GET /health`、认证页和不含数据的报告 HTML 外壳公开；`GET /cycles/` 工作台 HTML 只供有效 Web Session 使用。Web 使用 HttpOnly Session，机器调用使用 Bearer Token。当 `config/server.json` 启用 `anonymous_read: true` 时，GitLab MR 扩展使用的只读接口（§5 报告摘要/文件明细、§6 MR 覆盖率解析）在可信内网放行无 Token 访问。
+本服务是 [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub) 的 iOS / LLVM 与 Android / JaCoCo 共用服务端。协议版本按对象和端点区分：下文保留 iOS schema 1，Android Build/Run 使用 schema 2（见 [Android 协议](android_protocol.md)），MR 展示 schema 2 与正式 report schema 1 也是不同层次。
 
-Cycle 的 `base_sha` 保留为首次提测审计字段；每个 Build 使用必填的 `git_sha`、`target_sha_at_build` 和 `merge_base_sha` 固化自己的比较快照，并用 `coverage_binary` 固化唯一分析主体。iPhone 只调用 Run 与网络探针接口；Build 大文件由 Mac 打包脚本注册。
+服务根地址为 `http://<Mac-LAN-IP>:8765`；当前局域网 IP 以启动脚本输出为准。`GET /health`、认证页和不含数据的报告 HTML 外壳公开；`GET /cycles/` 工作台 HTML 只供有效 Web Session 使用。Web 使用 HttpOnly Session，机器调用使用 Bearer Token。当 `config/server.json` 启用 `anonymous_read: true` 时，GitLab MR 扩展使用的只读接口（§5 报告摘要/文件明细、§6 MR 覆盖率解析）在可信内网放行无 Token 访问。
+
+Cycle 的 `base_sha` 保留为首次提测审计字段；每个 Build 使用必填的 `git_sha`、`target_sha_at_build` 和 `merge_base_sha` 固化自己的比较快照。iOS 用 `coverage_binary` 固化唯一分析主体；Android 绑定 APK 与分析 bundle。两个 SDK 只调用 Run 与网络探针接口；Build 大文件由各自构建工具注册。
 
 ```text
 Authorization: Bearer <token>
@@ -16,7 +18,7 @@ Authorization: Bearer <token>
 | admin Session | 全部 Cycle和提交账号、账号管理、analysis retry、cleanup |
 | `<runtime_root>/state/operator_token` 操作员 Token | 全部兼容管理接口 |
 | `<runtime_root>/state/packaging_token` packaging Token | 已知 Cycle GET/PATCH、Build POST/GET |
-| `<runtime_root>/state/run_upload_token` iOS Token | `POST /api/v1/probes`、`POST /api/v1/runs` |
+| `<runtime_root>/state/run_upload_token` 受限 SDK Run Token（iOS / Android） | `POST /api/v1/probes`、`POST /api/v1/runs` |
 
 有效但 scope 不足的 Token返回 HTTP 403 `insufficient_scope`；无效 Token返回 HTTP 401 `invalid_token`，且有 Authorization 时绝不回退 Cookie。GitLab PAT 只由服务端读取固定 MR GET，不是 Coverage HTTP 凭证。`anonymous_read` 只放行不创建、不修改、不删除数据的只读接口，公网或不可信网络部署应保持为 `false`。
 

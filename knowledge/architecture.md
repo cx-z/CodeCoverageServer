@@ -35,6 +35,8 @@ ioscoverage/
     single_build/analyzer.py
     diff/{analyzer,git_diff_parser}.py
     cumulative/analyzer.py
+    android/                   JaCoCo analysis, compiler proof and immutable evidence
+    mr_presentation.py         current MR line projections for both platforms
     mapping/{coverage_export,source_region}.py
   integrations/                fixed external-tool boundaries
   cli/                         diagnostic CLI presentation
@@ -51,7 +53,7 @@ ioscoverage/
 - `server.repository_sync` owns periodic and on-demand MR repository synchronization on one serial worker. It reads persisted Cycles and validated MR metadata and delegates only bounded fetch/private-ref writes to `integrations.git_sync`. Build routes may request a missing-object repair after storage releases its mutation guard; storage, the resolver and analyzers gain no network mutation responsibility.
 - `web` accepts already projected values and trusted internal template names. It must not depend on SQLite, TokenStore, Build artifacts, Runs, or arbitrary paths.
 - `storage.coverage_store` is the stable facade over Cycle/Build/Run mixins; `storage.accounts.AccountStore` independently owns users and Sessions. HTTP code never opens SQLite directly.
-- `analysis` reads immutable database/file identities and fixed Git objects. The scheduler invokes the orchestrator, which reuses the single-Build, diff, and cumulative analyzers.
+- `analysis` reads immutable database/file identities and fixed Git objects. The scheduler invokes the orchestrator, which dispatches by trusted platform/engine: the LLVM single-Build/diff/cumulative analyzers or `analysis.android.AndroidCycleAnalyzer` with an installed JaCoCo helper. See [analysis](modules/analysis.md) for platform-specific proof and publication rules.
 - `integrations` owns subprocess/network boundaries for project-selected Git, Xcode artifacts, and registered GitLab MR GET.
 - `cli` validates command arguments and formats results; it does not duplicate analysis logic.
 - `lifecycle` verifies the latest report graph, coordinates the server process lock, publishes retained same-Build evidence, and removes only proven redundant runtime paths.

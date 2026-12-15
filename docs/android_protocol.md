@@ -1,7 +1,8 @@
-# Android P1 registration and receipt protocol
+# Android / JaCoCo registration, receipt and analysis protocol
 
-P1 adds immutable Build/Run receipt to the existing v1 URLs. It does not provide
-an Android report, build plugin or device SDK. Query `GET /api/v1/capabilities`
+This CodeCoverageServer contract is part of [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub). Android Coverage Debug build tooling, main-process runtime collection and the JaCoCo helper live in [JaCoCoCoverageKit](https://github.com/cx-z/JaCoCoCoverageKit). The server implements same-Build analysis, compiler-proven history and MR projection; helper installation and deployment are separate requirements.
+
+The P1 sections below define the receipt layer; receipt alone does not provide a report or prove SDK/device acceptance. Later sections describe the implemented analysis and history layers. Query `GET /api/v1/capabilities`
 with packaging (or operator compatibility) credentials: Android registration is
 available; `analysis` is true only with a valid operator-installed analyzer. `/health` is unchanged. Run credentials cannot read
 capabilities or Builds; packaging credentials cannot upload Runs.

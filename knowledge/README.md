@@ -1,31 +1,31 @@
-# iOS Coverage Platform server knowledge entry
+# CodeCoverageServer knowledge entry
 
 This is the mandatory first read for engineering work. It routes an agent to a small, relevant slice of the codebase; protocol details remain in `docs/api.md`, and current code remains the final source of truth.
 
 ## Product purpose
 
-The server receives immutable iOS Build artifacts and user-triggered raw/indexed profile Runs for registered projects. It analyzes each Build independently, intersects the current Build with its fixed Git diff, and conservatively inherits unchanged historical region hits.
+The shared Python/SQLite server in [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub) receives immutable Builds and user-triggered Runs from registered iOS / LLVM and Android / JaCoCo projects. iOS uses Mach-O/dSYM and raw/indexed profiles; Android uses APK/source/class analysis bundles and exec data. Trusted project configuration selects separate analysis pipelines. Each Build is analyzed independently against fixed Git identities; historical inheritance requires platform-specific source/compiler evidence. Web reports and read-only GitLab extension APIs share these results. Go is not implemented. Android requires a valid installed helper; source support does not establish deployment or universal device acceptance.
 
 ## Core concepts
 
-- **ProjectRegistry**: immutable mapping from Cycle.project to repository, GitLab project, Bundle ID allowlist, and compiler repository directory-name allowlist.
+- **ProjectRegistry**: immutable mapping from Cycle.project to platform/engine, repository and GitLab project, with iOS Bundle ID/compiler-directory allowlists or an Android application ID allowlist.
 - **Cycle**: one registered-project MR testing lifetime. `base_sha` is initial audit data; `head_sha` selects the current requirement commit.
-- **Build**: one immutable package identity: Git snapshot, coverage binary, dSYM, UUIDs, sizes, and hashes.
-- **Run**: one immutable raw snapshot or indexed aggregate upload object tied to its original Cycle and Build. Aggregation provenance does not create source Run rows or prove source/payload equivalence.
+- **Build**: one immutable platform-specific package identity: fixed Git snapshot and artifact sizes/hashes; iOS coverage binaries/dSYM/UUIDs or Android APK, source/class bundle and variant.
+- **Run**: one immutable upload object tied to its original Cycle and Build: an iOS raw snapshot/indexed aggregate or Android exec snapshot. Aggregation provenance does not create source Run rows or prove source/payload equivalence.
 - **current Build**: the latest ready Build whose `git_sha` equals the Cycle `head_sha`.
 - **analysis generation**: durable scheduling state. New analyzable input requests a newer generation; the last successful report remains available on failure.
-- **retained Build evidence**: completion-protected binding from incorporated Runs and validated artifacts to one same-Build merged profile and LLVM export, allowing safe raw-input compaction.
+- **retained Build evidence (LLVM)**: completion-protected binding from incorporated Runs and validated artifacts to one same-Build merged profile and LLVM export, allowing safe raw-input compaction.
 
 ## Data flow
 
 ```text
 platform Session -> MR URL -> GitLab read-only MR lookup -> shared Cycle + submitter relation
-packaging Mac -> Build manifest + Mach-O/dSYM -> storage
+build tools -> Build manifest + iOS Mach-O/dSYM or Android APK/analysis bundle -> storage
 iOS/Android Run upload -> multipart -> storage commits input + generation -> HTTP wakes scheduler
 scheduler -> process-isolated Cycle orchestrator
-  -> per-Build LLVM export
-  -> current fixed Git diff
-  -> cross-Build source-region accumulation
+  -> trusted platform dispatch: per-Build LLVM export or installed JaCoCo helper
+  -> fixed Git diff + platform-specific source/compiler proof
+  -> conservative cross-Build evidence inheritance (never cross-Build profile/exec merge)
   -> immutable analysis result
 browser -> Session-scoped Cycle APIs / anonymous-read report APIs -> latest successful result
 ```
@@ -64,7 +64,7 @@ See [architecture](architecture.md) for allowed dependencies and [invariants](in
 | Browser list/report/probe page | `modules/web.md`, `workflows/coverage_report.md` |
 | Indexed Run provenance, gzip transport or strict receipt echoes | `workflows/run_upload.md`, `modules/storage.md`, `modules/server.md` |
 | Cycle/Build/Run persistence, SQLite or file integrity | `modules/storage.md`, relevant workflow |
-| LLVM, diff, cumulative mapping or orchestration | `modules/analysis.md`, `workflows/automatic_analysis.md` |
+| LLVM / JaCoCo, diff, cumulative mapping or orchestration | `modules/analysis.md`, `workflows/automatic_analysis.md` |
 | Git, GitLab or Xcode validation | `modules/integrations.md` and the calling workflow |
 | MR commits missing locally / automatic source-target synchronization | `modules/integrations.md`, `workflows/repository_sync.md` |
 | CLI or startup script | `modules/tools.md` |
@@ -72,6 +72,6 @@ See [architecture](architecture.md) for allowed dependencies and [invariants](in
 | Public repository safety or release-candidate scan | `modules/tools.md`, `invariants.md` |
 | Unsure where a symptom belongs | `code_map.md` |
 
-## Android P1/P2 entry
+## Android implementation and support boundary
 
-Mixed registry schema 2 and immutable Android Build/Run receipt are implemented. P2 adds the production build exporter, independent runtime AAR and installed same-Build JaCoCo analyzer. Route platform/DB/registration/upload questions to storage/server workflows; formal analysis to modules/analysis.md; exact contracts to docs/android_protocol.md. Missing/invalid helper installations remain explicitly unavailable. Stage acceptance is recorded in the platform tasks development status; P1 alone does not deliver SDK/reporting, and P3 history now uses independent Build completions, compiler slices and the shared MR projector; final P4 acceptance remains separate.
+Registry schema 2, immutable Android Build/Run receipt, the build exporter, independent runtime AAR, same-Build JaCoCo analysis, compiler-proven history and MR line projection are implemented. Current SDK scope is internal main-process Coverage Debug (Kotlin and Java); Release / R8, Native, secondary processes and dynamic code are unsupported. Route platform/DB/registration/upload questions to storage/server workflows; analysis/history to `modules/analysis.md`; exact contracts to [Android protocol](../docs/android_protocol.md). Missing/invalid helper installations remain explicitly unavailable. AAR distribution, real deployment, host compatibility and resource/device acceptance must be established separately; historical phase records do not prove those states for a new installation.

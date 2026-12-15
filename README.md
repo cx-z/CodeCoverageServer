@@ -1,84 +1,88 @@
 # CodeCoverageServer
 
-**中文** | [English](README.en.md)
+**English** | [简体中文](README.zh-CN.md)
 
-**CodeCoverageHub 的覆盖率接收、分析与报告服务端。**
+CodeCoverageServer provides centralized Code Coverage Analysis for the CodeCoverageHub Runtime Code Coverage platform: iOS LLVM profiles and Android JaCoCo exec data, immutable Build / Run management, Web reports, and read-only report APIs.
 
-本项目是 [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub) 的组成部分，统一接收 iOS / LLVM 与 Android / JaCoCo 的构建产物和运行覆盖数据，将其与 GitLab Merge Request 的源码变更关联，并提供 Web 报告和只读报告 API。当前主要面向 macOS 部署与可信内网中的内部测试。
+It links coverage collected during Real-device Testing and Manual QA Testing to fixed Git changes for Incremental Code Coverage (Diff Coverage). Web reports and GitLab Merge Request Coverage consume server-verified Line-level Code Coverage; the server uses separate LLVM and JaCoCo analysis pipelines.
 
-首次了解平台，请阅读 [Hub 接入指南](https://github.com/cx-z/CodeCoverageHub/blob/main/docs/getting-started.md)；部署本服务从下文开始。Go 服务支持属于平台未来方向，尚未实现。
+**The coverage ingestion, analysis, and reporting server for CodeCoverageHub.**
 
-## 与平台其他仓库的关系
+Part of [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub/blob/main/README.md), this service receives build artifacts and runtime coverage from iOS / LLVM and Android / JaCoCo, relates them to GitLab Merge Request changes, and serves Web reports and read-only report APIs. It currently targets macOS deployments and internal testing on trusted intranets.
 
-| 仓库 | 职责 | 与本服务的协作 |
+Start with the [Hub integration guide](https://github.com/cx-z/CodeCoverageHub/blob/main/docs/getting-started.en.md) for the platform overview, or follow this page to deploy the server. Go service support is a future platform direction and is not implemented yet.
+
+## Relationship to the other repositories
+
+| Repository | Responsibility | Collaboration with this service |
 | --- | --- | --- |
-| [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub) | 平台介绍、架构与接入导航 | 解释整体关系，本仓库维护服务端协议与实现 |
-| [LLVMCoverageKit](https://github.com/cx-z/LLVMCoverageKit) | 当前面向 iOS 的 LLVM 采集 SDK | 向本服务上传 raw / indexed profile Run；iOS 构建工具另行注册 Archive 分析产物 |
-| [JaCoCoCoverageKit](https://github.com/cx-z/JaCoCoCoverageKit) | Android SDK、构建工具与分析 helper | 构建工具注册 APK 与分析材料，SDK 上传 exec Run，本服务调用匹配的 JaCoCo helper |
-| [GitLabCoverageExtension](https://github.com/cx-z/GitLabCoverageExtension) | GitLab MR diff 逐行展示 | 从本服务读取经验证的覆盖结果，不执行采集或分析 |
+| [CodeCoverageHub](https://github.com/cx-z/CodeCoverageHub/blob/main/README.md) | Platform introduction, architecture, and integration navigation | Explains platform relationships; this repository owns server protocols and implementation |
+| [LLVMCoverageKit](https://github.com/cx-z/LLVMCoverageKit/blob/main/README.md) | LLVM collection SDK currently targeting iOS | Uploads raw / indexed profile Runs; separate iOS build tooling registers Archive analysis artifacts |
+| [JaCoCoCoverageKit](https://github.com/cx-z/JaCoCoCoverageKit/blob/main/README.md) | Android SDK, build tools, and analysis helper | Build tools register APKs and analysis materials, the SDK uploads exec Runs, and this server invokes a matching JaCoCo helper |
+| [GitLabCoverageExtension](https://github.com/cx-z/GitLabCoverageExtension/blob/main/README.md) | Line coverage presentation in GitLab MR diffs | Reads validated coverage results from this service; performs no collection or analysis |
 
 ```mermaid
 flowchart LR
-    Build["构建工具<br/>注册 Build 与分析产物"] --> Server["CodeCoverageServer"]
+    Build["Build tools<br/>Register Build and analysis artifacts"] --> Server["CodeCoverageServer"]
     IOS["LLVMCoverageKit<br/>iOS profile Run"] --> Server
     Android["JaCoCoCoverageKit<br/>Android exec Run"] --> Server
-    Server --> Web["Web 报告"]
-    Server -->|"只读报告 API"| Extension["GitLabCoverageExtension"]
-    Server -->|"只读 MR 查询"| GitLab["GitLab"]
+    Server --> Web["Web reports"]
+    Server -->|"Read-only report API"| Extension["GitLabCoverageExtension"]
+    Server -->|"Read-only MR lookup"| GitLab["GitLab"]
 ```
 
-宿主 App 只依赖相应 SDK。本服务独立部署；不安装插件也可创建测试周期、接收上传、分析并查看 Web 报告。两个平台可共享同一服务和插件，但业务项目需要分别登记。
+Host apps depend only on their SDK. This server deploys independently. Cycles, uploads, analysis, and Web reports work without the extension. Both mobile platforms can share one service and extension, but their application projects must be registered separately.
 
-## 核心流程
+## Core workflow
 
-1. 在 ProjectRegistry 中登记业务源码仓库、平台与 GitLab 项目身份。
-2. 用户登录 Web，提交已登记项目的 MR，创建或复用测试 Cycle。
-3. 构建工具固定源码与产物身份，向该 Cycle 注册 Build。
-4. 测试包采集覆盖数据，由用户主动上传 Run。
-5. 服务端持久化输入，异步选择 LLVM 或 JaCoCo 分析链，发布报告。
-6. Web 与插件展示适用于当前源码或 MR 的覆盖证据。
+1. Register the application repository, platform, and GitLab identity in ProjectRegistry.
+2. A user signs in and submits a registered project's MR to create or reuse a test Cycle.
+3. Build tools freeze source and artifact identities and register a Build in that Cycle.
+4. The test package collects coverage; the user explicitly uploads Runs.
+5. The server persists inputs, asynchronously selects the LLVM or JaCoCo pipeline, and publishes reports.
+6. Web pages and the extension present evidence applicable to the current source or MR.
 
-每个 Build 独立分析；profile / exec 不跨 Build 合并。跨 Build 的历史覆盖继承由服务端根据源码、编译结构和 Git 映射证据决定。正式 Build 报告与当前 MR 逐行投影的比较上下文不同。覆盖率反映代码是否执行，不证明业务结果正确。
+Each Build is analyzed independently; profile / exec data is never merged across Builds. Historical inheritance across Builds is decided by the server using source, compiler structure, and Git mapping evidence. Formal Build reports and current MR line projections use different comparison contexts. Coverage indicates code execution, not correct business behavior.
 
-## 首次部署
+## First deployment
 
-先获取本仓库，准备 Python / Git 环境，以及所需分析工具：iOS 使用匹配的 Xcode / LLVM，Android 使用匹配的 JDK 与 JaCoCo helper。具体依赖和配置见 [部署说明](docs/runtime_deployment.md) 与 [Android 协议](docs/android_protocol.md)。
+Obtain this repository, prepare Python / Git, and install the required analysis tools: compatible Xcode / LLVM for iOS, and a matching JDK and JaCoCo helper for Android. See [Deployment](docs/runtime_deployment.md) and the [Android protocol](docs/android_protocol.md) for dependencies and configuration.
 
-在本仓库中执行：
+Run from this repository:
 
 ```bash
 cp config/server.example.json config/server.json
 ```
 
-编辑 `config/server.json`，将 `runtime_root` 指向源码仓库外的数据目录。相对路径以本服务仓库根目录为基准，也支持绝对路径；详细规则见 [路径配置](docs/paths.md)。以下用 `/absolute/coverage-runtime` 表示你配置的数据目录：
+Edit `config/server.json` so `runtime_root` points outside the source repository. Relative paths resolve from this server's repository root; absolute paths are also supported. See [Path configuration](docs/paths.md). Here, `/absolute/coverage-runtime` represents your configured data directory:
 
 ```bash
 mkdir -p /absolute/coverage-runtime/config
 cp config/projects.example.json /absolute/coverage-runtime/config/projects.json
 ```
 
-填写真实项目登记信息，并配置 GitLab 只读查询与业务仓库的非交互 Git 读取权限。首次部署在服务停止时创建管理员，再启动：
+Fill in the actual project registry and configure read-only GitLab queries and noninteractive Git read access to application repositories. On first deployment, create an administrator while the service is stopped, then start it:
 
 ```bash
 python3 manage_users.py create-admin --username <admin-name>
 ./start_coverage_server.sh
 ```
 
-浏览器打开 `http://127.0.0.1:8765/login/`，登录后进入 `/cycles/`。设备及其他电脑应使用可达的部署机器内网地址。启动脚本完成编译、后台启动和就绪检查后返回；停止使用：
+Open `http://127.0.0.1:8765/login/` and enter `/cycles/` after signing in. Devices and other computers must use the deployment machine's reachable intranet address. The startup script compiles, launches in the background, and checks readiness before returning. Stop with:
 
 ```bash
 ./stop_coverage_server.sh
 ```
 
-`/health` 成功只证明服务可达。实际接入还需要正确的项目登记、有效的分析依赖、匹配的 Build / Run 和成功报告。仅启动 HTTP 服务不会自动启用 Android 分析。
+A successful `/health` only proves reachability. Integration also requires correct project registration, valid analysis dependencies, matching Builds / Runs, and a successful report. Starting HTTP alone does not enable Android analysis.
 
-## 配置、凭证与数据
+## Configuration, credentials, and data
 
-`config/server.json` 是 Git 忽略的部署配置。真实项目登记、凭证及所有可变数据保存在 `runtime_root`：
+`config/server.json` is a Git-ignored deployment configuration. The real project registry, credentials, and all mutable data live in `runtime_root`:
 
 ```text
 config/projects.json
-config/android_analysis.json    # 使用 Android 分析时
+config/android_analysis.json    # When using Android analysis
 state/gitlab_api_token
 state/operator_token
 state/packaging_token
@@ -90,55 +94,55 @@ logs/retained/server.log
 logs/retained/server-console.log
 ```
 
-浏览器使用平台账号 Session。构建工具使用 packaging 凭证；SDK 只携带受限 Run 凭证；operator 保留管理员兼容能力。首次启动安全生成的服务凭证权限为 `0600`，GitLab 凭证需由部署者单独提供。不要将配置、凭证、数据库、profile、日志或报告产物提交到 Git。
+Browsers use platform account Sessions. Build tools use packaging credentials, SDKs carry only restricted Run credentials, and operator credentials retain administrative compatibility. Service credentials safely generated on first startup have `0600` permissions; GitLab credentials are provisioned separately by the operator. Never commit configuration, credentials, databases, profiles, logs, or report artifacts.
 
-## 配合 SDK 和插件
+## Working with SDKs and the extension
 
-- **iOS**：按 [LLVM SDK 接入说明](https://github.com/cx-z/LLVMCoverageKit/blob/main/README.md) 准备内部测试包及兼容的 `coveragectl`。Build 注册必须在分发前成功；SDK 的 Run 上传不能替代 Build 产物注册。raw / indexed gzip 上传及严格接收凭据要求见 [API](docs/api.md)。
-- **Android**：按 [JaCoCo SDK 接入说明](https://github.com/cx-z/JaCoCoCoverageKit/blob/main/README.md) 构建 runtime AAR、构建工具与 helper。配置并验证本服务的 Android 引擎安装后，再注册和上传真实数据。
-- **插件**：按 [扩展说明](https://github.com/cx-z/GitLabCoverageExtension/blob/main/README.md) 配置可达的服务地址，并在可信内网部署中启用其所需的匿名只读报告访问。插件要求兼容的 API v1 / MR resolver schema 2；GitLab 凭证保留在服务端。
+- **iOS**: follow [LLVM SDK integration](https://github.com/cx-z/LLVMCoverageKit/blob/main/README.md) to prepare internal test packages and compatible `coveragectl` tooling. Build registration must succeed before distribution; SDK Run uploads do not replace Build artifact registration. See the [API](docs/api.md) for raw / indexed gzip uploads and strict receipt requirements.
+- **Android**: follow [JaCoCo SDK integration](https://github.com/cx-z/JaCoCoCoverageKit/blob/main/README.md) to build the runtime AAR, build tools, and helper. Configure and verify this server's Android engine installation before registering and uploading actual data.
+- **Extension**: follow the [extension guide](https://github.com/cx-z/GitLabCoverageExtension/blob/main/README.md) to configure a reachable service address and enable the required anonymous read-only report access on a trusted intranet. The extension requires compatible API v1 / MR resolver schema 2; GitLab credentials stay on the server.
 
-各组件独立发布。SDK 上传格式、分析 helper 身份和插件报告协议需要与服务端兼容，不以版本号相同作为兼容依据。
+Components release independently. SDK upload formats, helper identity, and extension report protocols must be compatible with the server; matching version numbers alone do not establish compatibility.
 
-## 运维与诊断
+## Operations and diagnostics
 
-服务在启动及每 24 小时执行安全清理，等待活动分析结束后处理相关输入。清理范围与保留证据规则见 [运行数据生命周期](docs/runtime_data_lifecycle.md)，尤其不要用 LLVM 清理规则推断 Android 数据可以删除。
+The service performs safe cleanup at startup and every 24 hours, waiting for active analysis before processing related inputs. See [Runtime data lifecycle](docs/runtime_data_lifecycle.md) for retention and evidence rules. In particular, LLVM cleanup policies do not authorize deleting Android data.
 
-离线清理默认仅审计；`--apply` 仅在服务停止时使用：
+Offline cleanup defaults to audit only; use `--apply` only while the server is stopped:
 
 ```bash
 python3 cleanup_runtime_data.py
 python3 cleanup_runtime_data.py --apply
 ```
 
-运行中可通过管理员会话或兼容的 operator 接口请求维护。只读分析 CLI 使用明确的 runtime 与不可变身份：
+While running, maintenance can be requested through an administrator Session or compatible operator endpoint. Read-only analysis CLI commands take an explicit runtime and immutable identities:
 
 ```bash
 python3 analyze_cycle_latest.py --runtime-root /absolute/coverage-runtime --cycle-id <cycle-id>
 ```
 
-正常上传会自动触发后台分析，无需手动运行 CLI。日志见 runtime 下的 `logs/retained/`；诊断时不要输出凭证。升级和回退需要一致的数据库与文件备份，详见部署说明。
+Normal uploads trigger background analysis automatically; manual CLI invocation is unnecessary. Logs live under runtime `logs/retained/`; do not print credentials during diagnostics. Upgrades and rollbacks require consistent database and file backups, as described in the deployment guide.
 
-## 文档与开发
+## Documentation and development
 
-| 目标 | 文档 |
+| Goal | Documentation |
 | --- | --- |
-| 配置、启动、凭证 | [部署](docs/runtime_deployment.md)、[路径](docs/paths.md) |
-| 登记业务项目与同步 MR | [ProjectRegistry](docs/project_registry.md) |
-| 日常测试与报告 | [日常流程](docs/daily_workflow.md)、[报告展示](docs/coverage_report_ui.md) |
-| 接口和 Android 接入 | [API](docs/api.md)、[Android 协议](docs/android_protocol.md) |
-| 运维与数据保留 | [运行数据生命周期](docs/runtime_data_lifecycle.md) |
-| AI 或源码维护 | [知识库入口](knowledge/README.md)，按路由阅读相关模块 |
+| Configuration, startup, credentials | [Deployment](docs/runtime_deployment.md), [paths](docs/paths.md) |
+| Application registration and MR synchronization | [ProjectRegistry](docs/project_registry.md) |
+| Daily testing and reports | [Daily workflow](docs/daily_workflow.md), [report presentation](docs/coverage_report_ui.md) |
+| Interfaces and Android integration | [API](docs/api.md), [Android protocol](docs/android_protocol.md) |
+| Operations and retention | [Runtime data lifecycle](docs/runtime_data_lifecycle.md) |
+| AI or source maintenance | [Knowledge entry](knowledge/README.md), then the relevant routed modules |
 
-在仓库中运行测试和发布检查：
+Run tests and the publication check from the repository:
 
 ```bash
 python3 -m unittest discover -s tests -t . -v
 python3 scripts/check_public_repository.py
 ```
 
-发布检查扫描 tracked 和未忽略的 untracked 文件，仅报告相对路径及安全分类。它不能替代真实部署、设备采集或组件兼容性验证。
+The publication check scans tracked and non-ignored untracked files and reports only relative paths and safe categories. It does not replace deployment, device collection, or component compatibility verification.
 
-## 许可
+## License
 
-[Apache License 2.0](LICENSE)。
+[Apache License 2.0](LICENSE).

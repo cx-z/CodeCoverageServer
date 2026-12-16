@@ -117,14 +117,24 @@ class MRLineMarkStore(DatabaseMixin):
             success = connection.execute(
                 "SELECT latest_success_generation FROM cycle_analysis_states WHERE cycle_id = ?",
                 (cycle_id,)).fetchone()
-            if (state is None or state["version"] != version or state["revision"] != revision
+            if (state is None or state["version"] != version
                     or (success[0] if success is not None else None) != generation):
                 raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
 
             active = connection.execute(
-                """SELECT id FROM mr_line_marks WHERE cycle_id = ? AND version = ?
+                """SELECT id, created_by, creation_presentation, creation_evidence, head_sha FROM mr_line_marks WHERE cycle_id = ? AND version = ?
                    AND path = ? AND line = ? AND status = 'active'""",
                 (cycle_id, version, path, line)).fetchone()
+            if state["revision"] != revision:
+                # Concurrent copies of the same request can acknowledge only their own
+                # still-active mark. This path never mutates a stale view or revokes a UUID.
+                if (annotation_id is None and active is not None and active["created_by"] == actor
+                        and active["creation_presentation"] == presentation_id
+                        and active["creation_evidence"] == evidence_id and active["head_sha"] == head_sha):
+                    check_evidence()
+                    return {"annotation_id": active["id"], "marked": True}
+                raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
+
             if annotation_id is not None:
                 if active is None or active["id"] != annotation_id:
                     raise CoverageReportError("presentation_expired", "The annotation has changed. Refresh and try again")

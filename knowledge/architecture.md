@@ -12,6 +12,8 @@ ioscoverage/
     bootstrap.py
     config.py
     logging.py
+    mcp/                       authenticated transport, schemas, scoped fact orchestration
+    mr_line_mark_service.py    shared Web/MCP permission and payload boundary
     http/{server,router,auth,request,multipart,response,errors}.py
     http/routes/*.py
   web/                         data-free browser rendering
@@ -83,3 +85,14 @@ The following live only below the explicit runtime root and must never be derive
 Real project identities, repository paths, credentials, uploads, databases, logs, and analysis output belong exclusively to the external runtime root. Public source, examples, tests, and knowledge documents use fictional identities. The anchored ignore policy protects accidental root-local runtime copies without hiding `ioscoverage/analysis/` source.
 
 `storage.build_evidence.BuildEvidenceStore` owns the small atomic per-Build pointers published by background orchestration when formal current-Build selection cannot succeed. MR report readers consume those fixed references without mutation, and lifecycle cleanup validates/protects their source outputs. No new SQLite schema, profile merge scope or formal report success semantics are introduced.
+
+
+The MCP adapter lives in the existing listener and uses the same RuntimePaths,
+coverage facade, report store and resolver. Its credential resolver constructs a
+user principal only for `/mcp`; legacy HTTP credential parsing remains separate.
+Shared line actions pass through `mr_line_mark_service` into the unchanged
+resolver evidence owner and the existing SQLite writer boundary. Schema v7 adds
+hashed user credentials; v8 adds the owner-history index without changing rows
+or cursor coordinates. No analysis/report format changes. Request-confined
+service objects hold no mutable shared caches. Session/metrics maps each own a
+lock; tool execution has a server-owned eight-slot budget.

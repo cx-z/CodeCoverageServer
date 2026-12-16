@@ -67,10 +67,9 @@ class ReportRoutesMixin:
     def _can_manage_mr_line_marks(self, cycle_id, principal):
         """Uses the same admin/submitter rule as the known-Cycle Web operation."""
 
-        return principal.kind == "web_user" and (
-            principal.role == "admin" or (
-                principal.role == "developer" and self.config.coverage_store.user_submitted_cycle(
-                    str(principal.user_id), cycle_id)))
+        from ioscoverage.server.mr_line_mark_service import MRLineMarkService
+        return MRLineMarkService(self.config.coverage_store,
+            self.config.merge_request_coverage_resolver).can_manage(cycle_id,principal)
 
     def _handle_mr_line_mark_post(self, cycle_id, principal):
         """Writes an opaque current-MR row action after Web authorization."""
@@ -83,8 +82,8 @@ class ReportRoutesMixin:
             if not self._can_manage_mr_line_marks(cycle_id, principal):
                 raise CoverageStoreError("cycle_not_found", "cycle_id is not registered")
             payload = self._read_json_body()
-            self._validate_mr_line_mark(payload)
-            document = resolver.write_cycle_mark(cycle_id, str(principal.user_id), payload)
+            from ioscoverage.server.mr_line_mark_service import MRLineMarkService
+            document = MRLineMarkService(self.config.coverage_store,resolver).write(cycle_id,principal,payload)
         except GitLabMRClientError as error:
             self._send_gitlab_error(error)
             return
@@ -98,22 +97,9 @@ class ReportRoutesMixin:
 
     @staticmethod
     def _validate_mr_line_mark(payload):
-        """Accepts only server-issued presentation, file, row and annotation identities."""
-
-        fields = {"action", "page_version", "presentation_id", "file_id", "line"}
-        action = payload.get("action")
-        if action == "revoke":
-            fields.add("annotation_id")
-        if (action not in ("mark", "revoke") or set(payload) != fields
-                or type(payload["line"]) is not int or not 0 < payload["line"] < 2**63):
-            raise CoverageStoreError("invalid_fields", "MR line action is invalid")
-        patterns = {"page_version": r"[1-9][0-9]{0,18}", "presentation_id": r"[0-9a-f]{64}",
-                    "file_id": r"[0-9a-f]{64}"}
-        if action == "revoke":
-            patterns["annotation_id"] = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-        if any(not isinstance(payload[key], str) or re.fullmatch(pattern, payload[key]) is None
-               for key, pattern in patterns.items()):
-            raise CoverageStoreError("invalid_fields", "MR line action is invalid")
+        """Retains the Web validator entrypoint while sharing its implementation with MCP."""
+        from ioscoverage.server.mr_line_mark_service import validate_mark_payload
+        validate_mark_payload(payload)
 
     def _handle_report_page(self, cycle_id: str) -> None:
         """Returns a data-free report shell; JSON data remains Bearer protected."""

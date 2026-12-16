@@ -105,3 +105,18 @@ SQLite v6 在正常启动时为当前 MR 增加标注及版本观察表。回退
 ## 路径与搬迁
 
 详细约定见 [仓库路径与运行数据引用](paths.md)。修改路径配置后重启服务；移动运行中的源码目录也必须重启，使已加载模块重新定位。历史结果按固定分析布局读取并继续完成原有哈希校验，不需要旧路径软链接，也不修改历史结果或数据库。
+
+SQLite v7 adds user MCP Token storage. Before the first v7 startup, stop writes
+and retain a consistent runtime snapshot including DB, configuration, credentials,
+data and analysis. Reverting to v6 code requires restoring the corresponding
+pre-v7 snapshot. Existing machine credentials and project configuration are reused.
+The same listener now serves `/mcp` and the Session-only `/settings/mcp/` manager;
+see [MCP channel](mcp.md).
+
+
+SQLite v8 adds `mcp_tokens_owner_history_index ON mcp_tokens(user_id)` so personal
+history pages can seek the selected owner's rowid range without scanning other
+accounts. It changes no Token rows, cursor positions, credentials or coverage
+inputs/results. Before upgrading from v7, stop writes and preserve a consistent
+runtime snapshot. v7-only code rejects the newer version; rollback requires the
+matching pre-v8 snapshot. Newer inputs must be retained separately as usual.

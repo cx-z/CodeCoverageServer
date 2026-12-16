@@ -21,6 +21,12 @@ class ProbeHTTPServer(ThreadingHTTPServer):
                  *, diagnostic_retention=None):
         """Binds under deferred signals; finishes startup cleanup before honoring stop intent."""
 
+        from ioscoverage.server.mcp.sessions import MCPSessions
+        from ioscoverage.server.mcp.metrics import MCPMetrics
+        import threading
+        self.mcp_sessions = MCPSessions()
+        self.mcp_metrics = MCPMetrics()
+        self.mcp_request_slots = threading.BoundedSemaphore(8)
         self.config = config
         self._diagnostic_retention = diagnostic_retention
         self._termination_requested = termination_requested or (lambda: False)

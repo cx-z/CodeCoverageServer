@@ -25,6 +25,8 @@ from ioscoverage.server.http.routes.pages import PageRoutesMixin
 from ioscoverage.server.http.routes.probes import ProbeRoutesMixin
 from ioscoverage.server.http.routes.reports import ReportRoutesMixin
 from ioscoverage.server.http.routes.runs import RunRoutesMixin
+from ioscoverage.server.http.routes.mcp_tokens import MCPTokenRoutesMixin
+from ioscoverage.server.mcp.transport import MCPTransportMixin
 
 
 class ProbeRequestHandler(
@@ -37,6 +39,8 @@ class ProbeRequestHandler(
     HealthRoutesMixin,
     CapabilityRoutesMixin,
     AccountRoutesMixin,
+    MCPTokenRoutesMixin,
+    MCPTransportMixin,
     CycleRoutesMixin,
     BuildRoutesMixin,
     RunRoutesMixin,
@@ -59,6 +63,17 @@ class ProbeRequestHandler(
 
         self._begin_request()
         path = urlsplit(self.path).path
+        if path == "/mcp":
+            self._handle_mcp()
+            return
+        if path == "/settings/mcp/":
+            self._handle_mcp_token_page()
+            return
+        if path == "/api/v1/auth/mcp-tokens":
+            principal = self._require_web_user()
+            if principal is not None:
+                self._handle_mcp_tokens(principal)
+            return
         if path == "/api/v1/capabilities":
             if self._require_machine_scope("packaging") is not None:
                 self._handle_capabilities()
@@ -157,6 +172,15 @@ class ProbeRequestHandler(
 
         self._begin_request()
         path = urlsplit(self.path).path
+        if path == "/mcp":
+            self._handle_mcp()
+            return
+        token_match = re.fullmatch(r"/api/v1/auth/mcp-tokens/([0-9a-f]{64})/revoke", path)
+        if path == "/api/v1/auth/mcp-tokens" or token_match:
+            principal = self._require_web_user()
+            if principal is not None and self._require_same_origin_for_session_write():
+                self._handle_mcp_tokens(principal, token_match.group(1) if token_match else None)
+            return
         if path in ("/api/v1/auth/register", "/api/v1/auth/login"):
             if not self._require_same_origin_for_session_write():
                 return
@@ -233,11 +257,22 @@ class ProbeRequestHandler(
         else:
             if self._require_machine_scope("run_upload") is not None:
                 self._handle_run_upload()
+    def do_DELETE(self):
+        """Terminates an authenticated MCP protocol session."""
+        self._begin_request()
+        if urlsplit(self.path).path == '/mcp':
+            self._handle_mcp()
+        else:
+            self._send_json(HTTPStatus.NOT_FOUND, {'error':'not_found'})
+
     def do_PATCH(self) -> None:
         """Routes packaging Cycle head updates and administrator status changes."""
 
         self._begin_request()
         path = urlsplit(self.path).path
+        if path == "/mcp":
+            self._handle_mcp()
+            return
         status_match = re.fullmatch(r"/api/v1/admin/users/([^/]+)/status", path)
         if status_match:
             principal = self._require_admin()

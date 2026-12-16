@@ -78,3 +78,53 @@ consumer table and compatible rollback:
 [MR cold validation](../../docs/android_mr_cold_validation.md).
 
 `POST /api/v1/cycles/<id>/mr-line-marks` applies the existing Web Session, admin/submitter and same-origin checks. `mr_coverage_resolver.py` resolves live MR refs and the latest evidence-bound Cycle presentation before validating the row action. `mr_mark_presentation.py` owns the overlay and binds the write to the observed version, evidence and SQLite revision. Revocation requires the displayed annotation UUID.
+
+## User MCP channel
+
+`server/mcp/transport.py` adapts Streamable HTTP on `/mcp` in the existing listener.
+`sessions.py` owns bounded credential-bound session state under a lock;
+`metrics.py` owns bounded aggregate counters. The server owns eight execution
+slots. Framing, strict JSON, session lifecycle, per-request credential checks and
+JSON-RPC conversion precede domain work. GET streams are intentionally 405;
+standard JSON responses, initialization, discovery, calls and DELETE are supported.
+
+`mcp/auth.py` constructs `RequestPrincipal(kind="mcp_user", scopes=...)` exclusively
+for this boundary. It never extends machine/Session HTTP authorization.
+`mcp/service.py` checks Cycle visibility before upstream/source/report reads, then
+combines existing facts. `mcp_catalog.py` owns bounded SQL projections, and signed
+cursors bind account/tool/filter and issued file/line presentation. Closed input
+and output contracts are in `mcp/tools.py` and `output_contracts.py`.
+
+`mr_line_mark_service.py` owns the shared Web/MCP payload/permission boundary;
+resolver and storage retain source, evidence, observation and transaction duties.
+MCP writes require both scopes. An exact concurrent active-mark replay can be
+acknowledged under the same writer lock without changing stale data. File subset
+counts come from `cycle_presentation_files` on the issued immutable snapshot.
+Presentation reads retain Web's ordered annotation-observation/reconciliation;
+MCP does not create Cycles or request/retry analysis.
+
+`http/routes/mcp_tokens.py` exposes the Session-only management API and data-free
+`/settings/mcp/` shell. The Cycle account area opens the shared API Key dialog,
+with new credentials defaulting to no expiry. An active account may issue its own bounded tokens; admin
+Sessions can revoke any token. Scope, expiry, disable/reset and revocation are
+rechecked without a service restart. Exact API and client setup: `docs/mcp.md`.
+
+
+MCP row detail uses `cycle_presentation_file_page` on an issued Cycle snapshot:
+row metadata may be scanned for filtering/counting, while only the byte/record-
+bounded page is projected. Lists and details share the same partial-count owner.
+After a successful annotation transaction, expected refresh failures including
+SQLite and analysis-state reads preserve the success receipt with null refreshed
+identity; audit reflects the committed result.
+
+The shared strict JSON reader bounds nesting at 64 containers and rejects invalid
+Unicode, duplicate fields and every nonfinite number, including exponent overflow.
+`/mcp` rejects unsupported routed methods with 405 before allocating protocol
+state. Session-only credential listing signs account/view-bound continuation
+positions and returns 1–100 records plus an optional next cursor.
+
+
+SQLite startup now applies the additive v8 owner-history index before exposing
+MCP Token listing. Personal pages seek the selected owner's rowid suffix in that
+index; admin all-user pages retain global insertion order. Signed cursor format,
+permissions and returned metadata remain compatible with v7-issued cursors.

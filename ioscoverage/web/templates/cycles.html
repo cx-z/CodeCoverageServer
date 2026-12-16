@@ -9,7 +9,7 @@ __INLINE_CSS__
   </style>
 </head>
 <body>
-  <header><div class="page row"><div><h1>MR Code Coverage</h1><div class="muted">Submit an MR, copy its Cycle ID, and view the latest cumulative coverage report.</div></div><div id="identity" hidden><span id="current-user"></span> <span id="current-role" class="muted"></span> <a id="admin-users" href="/admin/users/" hidden>Manage Users</a> <button id="logout" class="secondary" type="button">Log Out</button></div></div></header>
+  <header><div class="page row"><div><h1>MR Code Coverage</h1><div class="muted">Submit an MR, copy its Cycle ID, and view the latest cumulative coverage report.</div></div><div id="identity" hidden><span id="current-user"></span> <span id="current-role" class="muted"></span> <button id="api-keys-open" class="secondary" type="button" aria-haspopup="dialog" aria-controls="api-key-dialog">API Key</button> <a id="admin-users" href="/admin/users/" hidden>Manage Users</a> <button id="logout" class="secondary" type="button">Log Out</button></div></div></header>
   <main class="page">
     <p id="page-error" class="error" role="alert" hidden></p>
     <p id="copy-status" class="status-message" role="status" aria-live="polite" hidden></p>
@@ -28,6 +28,7 @@ __INLINE_CSS__
       </section>
     </section>
   </main>
+  __API_KEY_DIALOG__
   <script>
 __INLINE_SCRIPT__
   </script>

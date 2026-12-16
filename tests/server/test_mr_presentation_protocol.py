@@ -217,7 +217,7 @@ class PresentationProtocolTests(unittest.TestCase):
     def test_produced_presentations_are_accepted_by_existing_extension(self):
         """Runs real Git/evidence output through the unmodified extension validator and client."""
         extension_root = Path(os.environ.get('IOSCOVERAGE_EXTENSION_ROOT',
-            str(Path(__file__).resolve().parents[3] / 'chrome_plugins' / 'IOSCoverageGitLabExtension')))
+            str(Path(__file__).resolve().parents[3] / 'chrome_plugins' / 'GitLabCoverageExtension')))
         if not shutil.which('node') or not (extension_root / 'src/shared/contracts.js').is_file():
             self.skipTest('Requires Node and the extension checkout (IOSCOVERAGE_EXTENSION_ROOT)')
         mapping = mapping_fixtures.MRPresentationTests()

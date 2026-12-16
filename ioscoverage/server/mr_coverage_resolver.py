@@ -236,6 +236,69 @@ class MergeRequestCoverageResolver:
 
         return self._cached_presentation(key, (*scope, "cycle_web"), create_overlay, derived=True)
 
+    def _cycle_presentation_snapshot(self, cycle_id, page_version, presentation_id):
+        """Pins a Cycle-owned immutable snapshot under its issued page identity."""
+        derived = self.mark_observer is not None
+        scope, snapshot = self._presentation_snapshot(presentation_id, derived=derived)
+        if snapshot["cycle_id"] != cycle_id or scope[2] != page_version:
+            raise CoverageReportError("presentation_expired", "MR presentation must be refreshed")
+        return snapshot
+
+    @staticmethod
+    def _cycle_file_descriptor(detail, partial=None):
+        """Uses one subset-count definition for file lists and paged detail descriptors."""
+        if partial is None:
+            partial = sum(bool(row.get("partially_covered")) for row in detail["lines"])
+        return {**detail["file"], "partially_covered": partial}
+
+    def cycle_presentation_files(self, cycle_id, page_version, presentation_id):
+        """Projects file counts without copying source rows or nested evidence."""
+        snapshot = self._cycle_presentation_snapshot(cycle_id, page_version, presentation_id)
+        return [self._cycle_file_descriptor(snapshot["details"][file["file_id"]])
+                for file in snapshot["files"]]
+
+    def cycle_presentation_file_page(self, cycle_id, page_version, presentation_id, file_id,
+                                     offset, limit, matches, project, max_bytes=100000):
+        """Projects a bounded row page while leaving all unselected evidence in the snapshot.
+
+        The request-confined callbacks only read row facts and return new values. No
+        cache lock is held during projection. Counting/filtering scans row metadata;
+        only the selected page (and at most one byte-budget candidate) is projected.
+        Web/extension full-detail operations retain their original contract.
+        """
+        snapshot = self._cycle_presentation_snapshot(cycle_id, page_version, presentation_id)
+        if file_id not in snapshot["details"]:
+            raise CoverageReportError("presentation_expired", "MR presentation must be refreshed")
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
+            raise CoverageStoreError("invalid_fields", "Page coordinates are invalid")
+        detail = snapshot["details"][file_id]
+        selected = []
+        total = partial = size = 0
+        page_full = False
+        for row in detail["lines"]:
+            partial += bool(row.get("partially_covered"))
+            if not matches(row):
+                continue
+            position = total
+            total += 1
+            if position < offset or page_full:
+                continue
+            projected = project(row)
+            length = len(json.dumps(projected, ensure_ascii=False, allow_nan=False).encode('utf-8'))
+            if length > max_bytes:
+                raise CoverageStoreError("response_too_large", "Row exceeds page budget")
+            if size + length > max_bytes:
+                page_full = True
+                continue
+            selected.append(projected)
+            size += length
+            page_full = len(selected) >= limit
+        if offset > total:
+            raise CoverageStoreError("invalid_fields", "Page offset is invalid")
+        end = offset + len(selected)
+        return {"file": self._cycle_file_descriptor(detail, partial), "lines": selected,
+                "total": total, "next_offset": end if end < total else None}
+
     def write_cycle_mark(self, cycle_id, actor, payload):
         """Resolves current evidence and checks the live MR again before the short write."""
 

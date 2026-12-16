@@ -13,6 +13,7 @@ from ioscoverage.storage.artifact_files import ArtifactFileMixin
 from ioscoverage.storage.builds import BuildStoreMixin
 from ioscoverage.storage.common import *
 from ioscoverage.storage.cycles import CycleStoreMixin
+from ioscoverage.storage.mcp_catalog import MCPCatalogMixin
 from ioscoverage.storage.database import DatabaseMixin
 from ioscoverage.storage.runs import RunStoreMixin
 from ioscoverage.storage.schema import SchemaMixin
@@ -22,6 +23,7 @@ from ioscoverage.storage.retained_evidence import RetainedBuildEvidenceStore
 
 class CoverageStore(
     CycleStoreMixin,
+    MCPCatalogMixin,
     BuildStoreMixin,
     RunStoreMixin,
     SchemaMixin,

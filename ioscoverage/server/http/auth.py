@@ -44,6 +44,7 @@ class RequestPrincipal:
     user_id: Optional[str] = None
     username: Optional[str] = None
     role: Optional[str] = None
+    scopes: frozenset = frozenset()
 
 
 class AuthenticationMixin:

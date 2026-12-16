@@ -55,7 +55,7 @@ class AccountStore:
                 account_table = connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'platform_users'"
                 ).fetchone()
-            if version not in (4, 5, 6) or account_table is None:
+            if version not in (4, 5, 6, 7, 8) or account_table is None:
                 raise AccountStoreError(
                     "database_migration_required", "coverage database must be migrated to v4 first"
                 )
@@ -163,6 +163,7 @@ class AccountStore:
                 raise AccountStoreError("user_not_found", "platform user was not found")
             if status == "disabled":
                 connection.execute("DELETE FROM web_sessions WHERE user_id = ?", (user_id,))
+                self._revoke_mcp_tokens(connection, user_id)
         return self.get_user(user_id)
 
     def reset_password(self, user_id: str, password: object) -> Dict[str, object]:
@@ -191,7 +192,15 @@ class AccountStore:
             if cursor.rowcount != 1:
                 raise AccountStoreError("user_not_found", "platform user was not found")
             connection.execute("DELETE FROM web_sessions WHERE user_id = ?", (user_id,))
+            self._revoke_mcp_tokens(connection, user_id)
         return self.get_user(user_id)
+
+    def _revoke_mcp_tokens(self, connection, user_id):
+        """Revokes durable MCP credentials on disable/reset, including after reactivation."""
+        if connection.execute("PRAGMA user_version").fetchone()[0] >= 7:
+            connection.execute(
+                "UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                (self._now_text(), user_id))
 
     def create_session(self, user_id: str) -> Dict[str, object]:
         """Creates a fixed-lifetime session while persisting only its SHA-256 digest."""

@@ -52,7 +52,7 @@ class AndroidFormalFallbackTests(unittest.TestCase):
         result = self.h.resolver.resolve_presentation(self.h.url,version)
         file = next(f for f in result['projection']['files'] if f['repo_relative_path']=='Model.java')
         detail = self.h.resolver.resolve_presentation(self.h.url,version,result['presentation_id'],file['file_id'])
-        contracts = Path(__file__).resolve().parents[3]/'chrome_plugins/IOSCoverageGitLabExtension/src/shared/contracts.js'
+        contracts = Path(__file__).resolve().parents[3]/'chrome_plugins/GitLabCoverageExtension/src/shared/contracts.js'
         subprocess.run(['node','-e',"const c=require(process.argv[1]);let s='';process.stdin.on('data',x=>s+=x);process.stdin.on('end',()=>c.validatePresentationFile(JSON.parse(s)));",str(contracts)],
             input=json.dumps(detail),text=True,capture_output=True,check=True)
         return {line['new_line_number']:line for line in detail['lines']}

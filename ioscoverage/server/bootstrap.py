@@ -161,6 +161,7 @@ def create_server(
         run_upload_token=run_upload_token,
         packaging_token=packaging_token,
         account_store=account_store,
+        mcp_token_store=MCPTokenStore(runtime_paths.database),
         anonymous_read=anonymous_read,
         gitlab_mr_client=gitlab_mr_client,
         report_store=report_store,

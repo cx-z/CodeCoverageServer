@@ -22,10 +22,10 @@ No HTTP status selection, browser rendering, LLVM/Git analysis, or GitLab networ
 - `cycles.py.list_repository_sync_cycles` returns only persisted MR synchronization identities without display projection or a registry lookup. The server worker validates each Cycle separately; a removed project's historical Cycle cannot abort discovery for registered projects. User-facing Cycle reads retain their existing registry and ownership checks.
 - `cycles.py.get_current_build_readiness` reads the latest ready Build at the persisted Cycle head and its eligible Run existence in one SQLite statement. It supplies live display readiness without changing generations or resource rows.
 - `accounts.py`: AccountStore user/password/session lifecycle. Passwords use salted scrypt; Session rows store only SHA-256 and are revoked atomically on disable/reset.
-- `database.py`: connection/transaction context; `schema.py`: schema v6, preserved legacy triggers, account/session/submission tables, and sequential transactional migrations.
+- `database.py`: connection/transaction context; `schema.py`: schema v8, preserved legacy triggers, account/session/submission tables, and sequential transactional migrations.
 - `mr_line_marks.py`: Cycle-scoped mark audit rows, ordered pending observations, and per-Cycle revision checks. `schema_v6.py` adds the three annotation tables without rewriting existing rows. Git runs outside SQLite transactions. Writes and reconciliation commit only if the expected revision still matches.
 - `artifact_files.py`: staging, hashing, fsync, atomic paths; `validation.py` and `common.py`: stable field/error rules.
-- `analysis_state.py`: `AnalysisStateStore` generation state machine. `CoverageStore` initializes it for every registry on the existing v6 database, and server bootstrap reuses that instance. For both platforms, Run insertion and Build registration with pending promotions request a generation in the same SQLite transaction as the input changes.
+- `analysis_state.py`: `AnalysisStateStore` generation state machine. `CoverageStore` initializes it for every registry on the existing v8 database, and server bootstrap reuses that instance. For both platforms, Run insertion and Build registration with pending promotions request a generation in the same SQLite transaction as the input changes.
 - `mr_line_state.py`: stores versioned, content-addressed MR facts by Cycle and source anchor. Atomic, fsynced publication is ordered with mark writes using the SQLite writer boundary. Compact facts carry no per-line Build, Run, or region lists. The cold resolver verifies source and ownership before remapping. Batch read diagnostics emit a bounded reason and digest. A failed directory discovery and an empty directory have distinct cache inputs.
   LLVM batches may use `mr-line-state/2` for effective zero corrections and verified partial hits. Both versions share source anchors and publication discipline. The MR projector owns legacy fallback precedence. [iOS MR line counts](../../docs/ios_mr_llvm_line_counts.md)
 - `build_evidence.py`: scheduler-owned atomic pointers to completed independent iOS Build analysis. Its pointer replacement and the Android independent completion-directory rename take the same SQLite writer lock that the mark transaction holds through its final check and commit. Report generation, evidence formats, and cleanup authorization retain their own contracts.
@@ -218,3 +218,36 @@ Absent raw policy requires the original string source_root_id/path and integer l
 `android-raw-occurrences/1` adds strict fixed-position contributor occurrences within the existing class/source/contributor tables. The codec restores every original dictionary before full logical/global-coordinate proof and residency reduction. Reader and stateless candidate/keeper checks share the same policy/role boundary; no cache or lifecycle changes. See [raw storage](../../docs/android_raw_storage.md).
 
 `android_source_projection.py` validates the formal-only source projection against the exact fixed index, summaries and ordered formal rows. The report reader retains instruction rows for the selected root/path during whole-evidence validation and expands its verified source bytes. Publication, recovery and A07 verify the complete projection. See [Build source projection](../../docs/android_build_source_projection.md).
+
+## MCP credentials and inventory
+
+`schema_v7.py` transactionally adds user `mcp_tokens` and its owner/lifecycle index
+without rewriting Cycle/Build/Run or evidence. `mcp_tokens.py` owns random one-time
+secrets, SHA-only persistence, scopes, expiry, owner/admin metadata and revocation
+on request-confined connections. Account disable/reset revokes these credentials
+in the same account transaction; reactivation cannot restore them.
+
+`mcp_catalog.py` adds bounded, read-only facade queries. Cycle SQL enforces
+submitter visibility and filters before keyset continuation; Build/Run union
+queries expose only safe diagnostics including pending unknown-Build receipts.
+They never expose manifests, device identity, artifact/profile paths or contents.
+
+`mr_line_marks.py.write` also acknowledges concurrent copies of the exact active
+mark by creator/presentation/evidence/head under its existing SQLite writer lock.
+Version/generation/publication checks still apply; revision mismatch cannot
+permit a different mutation, revoke or revival of an ended annotation.
+
+
+User MCP Token history is retained and paged in reverse insertion order. SQLite
+v8 adds `mcp_tokens_owner_history_index ON mcp_tokens(user_id)`. SQLite appends
+rowid to an ordinary secondary index, so personal pages use equality on user_id
+and an optional rowid bound to seek only that owner's records in cursor order.
+The existing lifecycle index has intervening revoked/expiry keys and cannot serve
+that ordering. Admin all-user pages use the table's global rowid order. Both
+queries use LIMIT and avoid a history-wide sort. A small personal inventory must
+not scan other users' history, including when the selected owner has no records.
+
+`schema_v8.py` publishes only this index and version in one transaction. Existing
+Token rows, rowids/cursors, lifecycle data and Cycle/Build/Run evidence are not
+rewritten. The HTTP layer signs continuation positions and rechecks owner/admin
+scope on every page; safe usernames are joined only for selected owner records.

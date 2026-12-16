@@ -159,3 +159,17 @@ Canonical Android raw input policy must match its physical version, including so
 Class-table canonical raw shares only the complete typed `(class_name,class_id,class_sha256,smap_sha256)` binding within one immutable export. Methods stay per contributor identity; restoration, full identity/occurrence ordering, global coordinates and whole logical/physical proofs remain mandatory. Old raw roles never adopt new semantics. See [raw storage](../docs/android_raw_storage.md).
 
 `android-raw-occurrences/1` changes only the occurrence representation to exactly [identity_index, original_line, covered, missed]. The first slot references the original contributor table. Strict original integer rules, full typed logical restoration, all table/order/use/global-coordinate duties, actual parser/export binding and legacy/P2/dependency protection remain mandatory. See [raw storage](../docs/android_raw_storage.md).
+
+## MCP boundary
+
+- MCP always authenticates a user credential; anonymous report access and machine
+  scopes never imply MCP access. Queries and row writes preserve Web submitter/admin
+  visibility. Both `mcp_read` and `mcp_line_mark` are required for a mark/revoke.
+- User MCP secrets are shown once and persisted as SHA-256 only. Each request checks
+  expiry, revocation and active account state. Disable/reset revokes them permanently.
+- MCP accepts issued presentation/file identities, never caller-chosen source paths
+  or Git evidence. File/line pages cannot mix presentations. Formal reports and
+  Build/Run receipts retain their original meaning and immutable data.
+- Concurrent exact mark replays may only acknowledge their own still-active UUID
+  under the writer lock with matching version, evidence, creator and head. This
+  cannot revive an ended mark or authorize a stale revoke/different mutation.

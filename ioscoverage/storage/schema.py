@@ -19,7 +19,7 @@ from ioscoverage.integrations.git_repository import GitRepositoryError
 from ioscoverage.storage.common import *
 
 
-DATABASE_USER_VERSION = 6
+DATABASE_USER_VERSION = 8
 
 
 class SchemaMixin:
@@ -34,9 +34,20 @@ class SchemaMixin:
                 )
             if current_version == DATABASE_USER_VERSION:
                 return
+            from ioscoverage.storage.schema_v8 import migrate_v8
+            if current_version == 7:
+                migrate_v8(connection)
+                return
+            from ioscoverage.storage.schema_v7 import migrate_v7
+            if current_version == 6:
+                migrate_v7(connection)
+                migrate_v8(connection)
+                return
             from ioscoverage.storage.schema_v6 import migrate_v6
             if current_version == 5:
                 migrate_v6(connection)
+                migrate_v7(connection)
+                migrate_v8(connection)
                 return
             connection.executescript(
                 """
@@ -196,3 +207,5 @@ class SchemaMixin:
             from ioscoverage.storage.schema_v5 import migrate_v5
             migrate_v5(connection)
             migrate_v6(connection)
+            migrate_v7(connection)
+            migrate_v8(connection)

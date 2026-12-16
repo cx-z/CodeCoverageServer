@@ -222,3 +222,19 @@ Cycle Web layers Marked Unreachable over the shared immutable evidence snapshot.
 The Cycle MR overlay also counts uncovered rows with applicable hit evidence as `summary.partially_covered`. It uses the same strict or mapped row evidence as mark eligibility. The count belongs to the issued Cycle snapshot and is included in its uncovered total.
 
 Cycle mark overlays have a separate eight-entry cache from base MR projections. A mark revision can expire an older overlay without evicting the underlying base projection. Strict native evidence checks run on the Cycle projection key. Extension-only strict reads use their regular source classification. The Cycle overlay identity includes the independent publication references observed during projection. The write transaction rechecks those references, the cached base identity, the formal success generation, and the mark revision before commit. A queued generation can coexist with mark or revoke operations while the MR version, mark revision and published evidence still match. Mark writes advance only their own revision. Publication of a new formal success or a change to a bound independent Build reference expires the previous presentation for writes. Subsequent partial or full hits hide the badge when the Cycle view refreshes. The independent reference check reads publication metadata and skips full report and export bodies. Independent iOS pointer replacement and Android completion-directory rename take the same runtime SQLite writer lock as the mark transaction. Validation and preparation stay outside the publication lock. If publication becomes visible first, the write rechecks the new references and rejects the old view. If the mark holds the writer lock first, publication waits until its transaction ends.
+
+
+MCP reads use the same Cycle presentation and separate formal report semantics,
+with an additional live presentation comparison before paged file/line reads.
+`cycle_presentation_files` computes file partial subsets from issued immutable
+rows without copying source bodies. Web/MCP row writes share the permission and
+payload service, then the existing resolver/store. Exact concurrent active-mark
+replays acknowledge their UUID without changing stale data. MCP never schedules
+analysis or changes formal quantities. Client contract: `docs/mcp.md`.
+
+MCP file metadata and paged detail share `_cycle_file_descriptor` for partial
+subsets. `cycle_presentation_file_page` validates Cycle/page/file identity and
+projects only selected row evidence under record/byte limits, retaining the full
+immutable snapshot for counts. Web and extension full-detail contracts remain
+unchanged. A post-commit refresh failure cannot turn an annotation receipt into
+a retryable failed mutation.

@@ -37,3 +37,18 @@ Analysis labels prefer the server's additive `display_status`: Waiting for Build
 The Cycle workbench uses English throughout its shell, submission feedback and clipboard notices, with `MR Code Coverage` as both its heading and browser title. It declares `lang="en"` and formats update timestamps with `en-US` in the browser’s local time zone.
 
 The Cycle workbench and report use the available viewport width with shared header/body gutters that scale from 16 to 40 CSS pixels. Typography stays at its existing size. The workbench table scrolls within its panel when columns cannot fit. In the report, the file sidebar uses 32% of the viewport width, bounded to 300–580 CSS pixels, and remaining width goes to source details; at 1100 CSS pixels or below the workspace stacks vertically. Summary cards switch to two columns at 850 pixels and one at 480 pixels. Long identifiers and metadata wrap without widening the page.
+
+The Cycle account area contains an **API Key** button opening a native modal
+`dialog`. `templates/api_key_dialog.html` and `static/mcp_tokens.{css,js}` own the
+shared management UI; the asset renderer embeds it into the workbench and legacy
+`/settings/mcp/` shell. New keys default to no expiry and read-only scope, with
+optional lifetime and line-annotation permission. Administrators can list/revoke
+all users' keys. Creation/revocation requests prevent accidental modal dismissal;
+request generations reject results belonging to a closed/reopened dialog. Closing,
+hiding or leaving clears the one-time secret. Clipboard copy supports LAN HTTP
+fallback; no browser storage is used. Server fields use `textContent`.
+
+API Key history uses bounded Previous/Next pages, replacing the list DOM for each
+page. The server supplies usernames with each record; there is no all-account
+lookup dependency. View/request generations reject late successes and failures,
+and navigation remains disabled during in-flight paging or mutation.

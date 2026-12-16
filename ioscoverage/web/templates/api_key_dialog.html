@@ -1,0 +1,28 @@
+<dialog id="api-key-dialog" class="api-key-dialog" aria-labelledby="api-key-title" aria-describedby="api-key-description">
+  <div class="api-key-heading">
+    <div><h2 id="api-key-title">API Keys</h2><p id="api-key-description">Connect your MCP clients and scripts.<br>New keys are shown once. Keep them somewhere safe.</p></div>
+    <button id="api-key-dismiss" class="api-key-icon-button" type="button" aria-label="Close API Keys">&times;</button>
+  </div>
+  <div class="api-key-body">
+    <div class="api-key-toolbar"><span class="api-key-section-label">Your keys <span id="api-key-count"></span></span><button id="api-key-new" class="api-key-primary" type="button">New API Key</button></div>
+    <form id="api-key-create" class="api-key-create" hidden>
+      <div class="api-key-form-row">
+        <label class="api-key-name-label" for="api-key-name">Name <span>(optional)</span><input id="api-key-name" maxlength="100" placeholder="e.g. My MCP client" autocomplete="off"></label>
+        <label for="api-key-expiry">Expires<select id="api-key-expiry"><option value="never" selected>Never</option><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In one year</option></select></label>
+      </div>
+      <label class="api-key-checkbox"><input id="api-key-annotations" type="checkbox"><span>Allow line annotations<small>Mark and revoke user-selected unreachable lines.</small></span></label>
+      <div class="api-key-form-actions"><button id="api-key-create-cancel" class="api-key-secondary" type="button">Cancel</button><button id="api-key-submit" class="api-key-primary" type="submit">Create API Key</button></div>
+    </form>
+    <section id="api-key-secret" class="api-key-secret" aria-labelledby="api-key-secret-title" hidden>
+      <strong id="api-key-secret-title">Your new API key</strong><p>Copy it now. You won’t be able to see it again after closing.</p>
+      <div class="api-key-copy-row"><textarea id="api-key-value" readonly aria-label="New API key" spellcheck="false" rows="2"></textarea><button id="api-key-copy" class="api-key-secondary" type="button">Copy</button></div>
+      <button id="api-key-hide" class="api-key-text-button" type="button">Hide key</button>
+    </section>
+    <p id="api-key-status" class="api-key-status" role="status" aria-live="polite" hidden></p>
+    <label id="api-key-admin" class="api-key-checkbox api-key-admin" hidden><input id="api-key-all" type="checkbox"><span>Show all users’ keys</span></label>
+    <div id="api-key-list" class="api-key-list" aria-busy="false"></div>
+    <nav id="api-key-pagination" class="api-key-pagination" aria-label="API Key pages" hidden><button id="api-key-previous" class="api-key-secondary" type="button">Previous</button><button id="api-key-next" class="api-key-secondary" type="button">Next</button></nav>
+    <p id="api-key-empty" class="api-key-empty" hidden>No API keys yet.<br>Create one to connect your first client.</p>
+  </div>
+  <div class="api-key-footer"><span>New keys never expire by default.</span><button id="api-key-close" class="api-key-secondary" type="button">Done</button></div>
+</dialog>

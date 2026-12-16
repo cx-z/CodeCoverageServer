@@ -740,3 +740,33 @@ The extension resolver HTTP JSON preserves its legacy exact-key report reference
 New clients can read optional `X-Coverage-Engine` / `X-Coverage-Variant` labels from
 response headers. Old clients can ignore those headers without changing JSON,
 page/ref/line validation or non-strict category-only statistics.
+
+## MCP channel and user credentials
+
+`/mcp` provides authenticated Streamable HTTP initialization, tool discovery and
+all nine first-phase tools. It requires a user MCP Bearer credential even when
+`anonymous_read` is enabled. Machine credentials and Web Cookies are not accepted;
+MCP credentials do not authorize existing HTTP endpoints. `mcp_read` bounds all
+queries; `mcp_line_mark` additionally permits one eligible user-directed row mark
+or revoke under the same submitter/admin rule as Web.
+
+The **API Key** button beside the account in the Cycle workbench opens the
+authenticated management dialog; `/settings/mcp/` opens the same dialog. Session-only `/api/v1/auth/mcp-tokens` GET/POST and
+`/api/v1/auth/mcp-tokens/<id>/revoke` POST implement metadata listing, one-time
+secret creation, expiry and revocation. Administrators may list all users' tokens
+with `?all=true` and revoke them. Writes require same-origin Session/JSON.
+Account disable and password reset permanently revoke MCP tokens. SQLite v7
+stores only their SHA-256, owner, label, scopes and lifecycle timestamps.
+
+See [MCP usage and contracts](mcp.md) for schemas, nine-tool inputs, paging,
+identity expiry, error handling, limits, standard-client setup and deployment.
+Current MR projection and formal Build report stay separately labelled; manual
+marks remain an uncovered subset and do not change existing HTTP/Web quantities.
+
+
+MCP Token metadata listing is paged: optional `limit=1..100` (default 50) and
+signed `cursor`, with `next_cursor` in the response. Admin `all=true` uses the
+same bounds; the cursor cannot switch owner scope or user. Records include the
+owner username. Revoked/expired history remains stored. MCP and management JSON
+reject nesting beyond 64 containers, exponent overflow and invalid Unicode.
+Unsupported `/mcp` methods such as PATCH return 405 without protocol execution.

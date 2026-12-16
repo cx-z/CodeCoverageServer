@@ -13,6 +13,7 @@ from ioscoverage.server.mr_coverage_resolver import MergeRequestCoverageResolver
 from ioscoverage.server.repository_sync import RepositorySyncService
 from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.accounts import AccountStore
+from ioscoverage.storage.mcp_tokens import MCPTokenStore
 from ioscoverage.storage.coverage_store import CoverageStore
 from ioscoverage.storage.reports import CoverageReportStore
 
@@ -45,6 +46,7 @@ class ProbeConfig:
     run_upload_token: Optional[str] = None
     packaging_token: Optional[str] = None
     account_store: Optional[AccountStore] = None
+    mcp_token_store: Optional[MCPTokenStore] = None
     anonymous_read: bool = False
     gitlab_mr_client: Optional[GitLabMRClient] = None
     report_store: Optional[CoverageReportStore] = None

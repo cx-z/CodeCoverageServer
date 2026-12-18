@@ -22,10 +22,10 @@ No HTTP status selection, browser rendering, LLVM/Git analysis, or GitLab networ
 - `cycles.py.list_repository_sync_cycles` returns only persisted MR synchronization identities without display projection or a registry lookup. The server worker validates each Cycle separately; a removed project's historical Cycle cannot abort discovery for registered projects. User-facing Cycle reads retain their existing registry and ownership checks.
 - `cycles.py.get_current_build_readiness` reads the latest ready Build at the persisted Cycle head and its eligible Run existence in one SQLite statement. It supplies live display readiness without changing generations or resource rows.
 - `accounts.py`: AccountStore user/password/session lifecycle. Passwords use salted scrypt; Session rows store only SHA-256 and are revoked atomically on disable/reset.
-- `database.py`: connection/transaction context; `schema.py`: schema v8, preserved legacy triggers, account/session/submission tables, and sequential transactional migrations.
+- `database.py`: connection/transaction context; `schema.py`: schema v9, preserved legacy triggers, account/session/submission tables, and sequential transactional migrations.
 - `mr_line_marks.py`: Cycle-scoped mark audit rows, ordered pending observations, and per-Cycle revision checks. `schema_v6.py` adds the three annotation tables without rewriting existing rows. Git runs outside SQLite transactions. Writes and reconciliation commit only if the expected revision still matches.
 - `artifact_files.py`: staging, hashing, fsync, atomic paths; `validation.py` and `common.py`: stable field/error rules.
-- `analysis_state.py`: `AnalysisStateStore` generation state machine. `CoverageStore` initializes it for every registry on the existing v8 database, and server bootstrap reuses that instance. For both platforms, Run insertion and Build registration with pending promotions request a generation in the same SQLite transaction as the input changes.
+- `analysis_state.py`: `AnalysisStateStore` generation state machine. `CoverageStore` initializes it for every registry on the existing v9 database, and server bootstrap reuses that instance. For both platforms, Run insertion and Build registration with pending promotions request a generation in the same SQLite transaction as the input changes.
 - `mr_line_state.py`: stores versioned, content-addressed MR facts by Cycle and source anchor. Atomic, fsynced publication is ordered with mark writes using the SQLite writer boundary. Compact facts carry no per-line Build, Run, or region lists. The cold resolver verifies source and ownership before remapping. Batch read diagnostics emit a bounded reason and digest. A failed directory discovery and an empty directory have distinct cache inputs.
   LLVM batches may use `mr-line-state/2` for effective zero corrections and verified partial hits. Both versions share source anchors and publication discipline. The MR projector owns legacy fallback precedence. [iOS MR line counts](../../docs/ios_mr_llvm_line_counts.md)
 - `build_evidence.py`: scheduler-owned atomic pointers to completed independent iOS Build analysis. Its pointer replacement and the Android independent completion-directory rename take the same SQLite writer lock that the mark transaction holds through its final check and commit. Report generation, evidence formats, and cleanup authorization retain their own contracts.
@@ -251,3 +251,18 @@ not scan other users' history, including when the selected owner has no records.
 Token rows, rowids/cursors, lifecycle data and Cycle/Build/Run evidence are not
 rewritten. The HTTP layer signs continuation positions and rechecks owner/admin
 scope on every page; safe usernames are joined only for selected owner records.
+
+## Ended MR round ownership
+
+SQLite v9 adds `cycle_rounds`, Build/Run round membership, exact pending repair
+exceptions and retirement progress. `storage/cycle_rounds.py` owns cutoff/receipt
+ordering and scoped facades. `schema_v9.py` migrates legacy inputs into round one
+without inferring closure or rewriting immutable identities. Analysis and mark
+state use per-round task UUIDs; old blocked rounds remain distinct after reopening.
+Accepted pending Runs reserve the Build ID to their round. Registration rejects
+cross-round ownership with `build_round_conflict`; exact repair exceptions select
+the original cutoff owner, and promotion filters that round. Analysis snapshots
+reject Run/Build ownership mismatches rather than importing or omitting them.
+`storage/mr_archive.py` owns self-contained final MR publication and full physical/
+semantic cold reads. It follows no old analysis, Git or network dependencies.
+Precise registration, replay and rollback contract: [final archives](../../docs/mr_final_archive.md).

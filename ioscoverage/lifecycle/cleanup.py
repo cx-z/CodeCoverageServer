@@ -203,6 +203,8 @@ class RuntimeDataCleaner:
         runs = {str(item["id"]): item for item in snapshot["runs"]}
 
         for state in snapshot["states"]:
+            if state.get("round_lifecycle", "active") != "active":
+                continue
             cycle_id = str(state["cycle_id"])
             if any(build.get("platform", "ios") != "ios" or build.get("coverage_engine", "llvm") != "llvm" for build in builds.values() if str(build["cycle_id"]) == cycle_id):
                 skipped.append({"cycle_id": cycle_id, "reason": "engine_inputs_retained"})
@@ -372,6 +374,11 @@ class RuntimeDataCleaner:
                     eligible_builds.discard(build_id)
                     skipped.append({"cycle_id": cycle_id, "reason": "independent_evidence_unproven"})
 
+        ended = {(r['cycle_id'],r['round_number']) for r in snapshot.get('rounds',[]) if r['lifecycle']!='active'}
+        ended_builds = {b['id'] for b in builds.values() if (b['cycle_id'],b.get('round_number',1)) in ended}
+        for generation in generations:
+            if generation.build_id in ended_builds:
+                self._protect_reference(retained,generation.path)
         protected_dirs = {path for path in retained if path.is_dir()}
         for generation in generations:
             result_dir = generation.path
@@ -442,6 +449,17 @@ class RuntimeDataCleaner:
                 "runs": [dict(row) for row in connection.execute("SELECT * FROM runs ORDER BY id")],
                 "states": [dict(row) for row in connection.execute("SELECT * FROM cycle_analysis_states ORDER BY cycle_id")],
             }
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name='cycle_rounds'").fetchone():
+                result['rounds']=[dict(r) for r in connection.execute('SELECT * FROM cycle_rounds ORDER BY cycle_id,round_number')]
+                by_task={r['task_id']:r for r in result['rounds']}
+                for state in result['states']:
+                    owner=by_task.get(state['cycle_id'])
+                    if owner is not None:
+                        state['task_id']=state['cycle_id']
+                        state['cycle_id']=owner['cycle_id']
+                        state['round_lifecycle']=owner['lifecycle']
+                        state['round_number']=owner['round_number']
+                result['states'].sort(key=lambda s:(s['cycle_id'],s.get('round_number',1)))
             connection.execute("COMMIT")
             return result
         except sqlite3.Error as error:

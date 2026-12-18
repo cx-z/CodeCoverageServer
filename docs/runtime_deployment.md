@@ -120,3 +120,22 @@ accounts. It changes no Token rows, cursor positions, credentials or coverage
 inputs/results. Before upgrading from v7, stop writes and preserve a consistent
 runtime snapshot. v7-only code rejects the newer version; rollback requires the
 matching pre-v8 snapshot. Newer inputs must be retained separately as usual.
+
+
+SQLite v9 adds testing-round ownership, final MR archive references, exact pending
+Build repair exceptions and retirement progress. Stop the service and preserve a
+new consistent snapshot of DB, configuration, credentials, data and analysis
+before the first v9 startup. The transactional migration assigns existing Cycles,
+Builds and Runs to round one without changing immutable receipt identities or
+inferring MR closure. The registered-repository worker subsequently verifies each
+MR and archives eligible ended rounds through the normal finalization chain.
+Pending accepted work, analysis failures and annotation recovery retain their
+original dependencies and require explicit administrative repair.
+
+Retiring old inputs is a separate stopped-service exact plan/apply operation,
+performed only after full durable archive publication and readback. Historical
+backups are outside this retirement scope. A pre-v9 server must not use the
+upgraded database; rollback requires a compatible code/database/files set and must
+not overwrite newer receipts. `--disable-mr-finalization` pauses new lifecycle
+writes while preserving v9 readers and receipt gates; it is not a schema downgrade.
+See [final MR archives](mr_final_archive.md) for the complete recovery boundary.

@@ -566,6 +566,8 @@ class MRLineMarksHTTPTests(unittest.TestCase):
         self.stop_server()
         with sqlite3.connect(self.runtime.database) as database:
             before = database.execute("SELECT * FROM coverage_cycles").fetchall()
+            from tests.round_schema_fixture import remove_round_schema
+            remove_round_schema(database)
             database.executescript("""
                 DROP TABLE mcp_tokens;
                 DROP TABLE mr_line_marks;
@@ -575,7 +577,7 @@ class MRLineMarksHTTPTests(unittest.TestCase):
             """)
         self.start_server()
         with sqlite3.connect(self.runtime.database) as database:
-            self.assertEqual(database.execute("PRAGMA user_version").fetchone(), (8,))
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone(), (9,))
             self.assertEqual(database.execute("SELECT * FROM coverage_cycles").fetchall(), before)
         self.assertTrue(self.view()["can_manage_mr_line_marks"])
         self.assertTrue(self.write(self.action(self.view()))["marked"])

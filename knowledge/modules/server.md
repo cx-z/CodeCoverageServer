@@ -128,3 +128,18 @@ SQLite startup now applies the additive v8 owner-history index before exposing
 MCP Token listing. Personal pages seek the selected owner's rowid suffix in that
 index; admin all-user pages retain global insertion order. Signed cursor format,
 permissions and returned metadata remain compatible with v7-issued cursors.
+
+## Final MR coordination
+
+`repository_sync.py` discovers ended/reopened MR rounds. `mr_finalization.py`
+coordinates existing scheduler pause/runtime ownership, fixed Git retention,
+annotation restoration, fresh MR projection and archive-reference publication.
+`mr_archive_reader.py` handles independent Cycle/MCP archive reads and the
+strictly verified extension adapter; HTTP maps retired formal reads to 410.
+Archive cold loads use the resolver's existing shared slots/Futures and bounded
+immutable derived cache. MCP paging reads that snapshot without whole-archive
+copies; response adapters copy only their exposed fields/selected detail. Extension
+details enforce current-round ownership for both archives and issued live caches,
+including reopening with unchanged refs/version. Cycle/MCP history remains readable.
+Current-round Build registration accepts a separate `round_confirmation` text
+envelope; immutable manifests and SDK Run schemas are unchanged.

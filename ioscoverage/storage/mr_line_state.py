@@ -33,11 +33,13 @@ def source_digest(source):
 class MRLineState:
     """One projection's immutable inputs and pending facts, confined to its cold owner."""
 
-    def __init__(self, analysis_root, project, cycle_id, engine):
+    def __init__(self, analysis_root, project, cycle_id, engine, round_number=1):
         if str(UUID(cycle_id)) != cycle_id or engine not in ("llvm", "jacoco"):
             raise ValueError("invalid MR line state identity")
         self.root = analysis_root / "mr-line-state"
         self.directory = self.root / cycle_id
+        if round_number > 1:
+            self.directory = self.directory / ("round-"+str(round_number))
         self.identity = {"policy": POLICY, "project": project, "cycle_id": cycle_id, "engine": engine}
         self.references = self.discover()
         self.known = {}

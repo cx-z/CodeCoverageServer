@@ -107,7 +107,7 @@ class AndroidIndependentCleaner:
                     or (directory/'upload.sha256').read_text().strip() != old['payload_sha256']):
                 raise ValueError('Android original Run changed')
 
-    def _formal_dependencies(self, cycle_id, known, fixed_dependencies):
+    def _formal_dependencies(self, cycle_id, known, fixed_dependencies, retiring_paths=frozenset()):
         """Protect every retained formal/history/recovery input and exact completion SHA.
 
         Protecting all surviving formal results is deliberately stronger than the
@@ -143,7 +143,7 @@ class AndroidIndependentCleaner:
                 validate_history(store,inputs)
                 if current not in known or dependency['reference']['completion'] != known[current]['reference']['completion']:
                     raise ValueError('Android formal current raw dependency not closed')
-            if current in known:
+            if current in known and directory not in retiring_paths:
                 protected.setdefault(current,[]).append('formal_current_or_recovery')
             for ref in inputs['historical_evidence']:
                 dependency = known.get(ref['input_sha'])
@@ -152,7 +152,8 @@ class AndroidIndependentCleaner:
                         or dependency['inputs']['git_sha'] != ref['git_sha']):
                     raise ValueError('Android formal history dependency not closed')
                 validate(dependency,self.paths.analysis_dir)
-                protected.setdefault(ref['input_sha'],[]).append('formal_history_completion')
+                if directory not in retiring_paths:
+                    protected.setdefault(ref['input_sha'],[]).append('formal_history_completion')
         # A published orchestration is never removed. Validate its exact formal
         # reference; this covers current/previous success and post-rename recovery.
         for directory in sorted((self.paths.analysis_dir/'cycle-latest'/cycle_id).glob('*')):
@@ -212,10 +213,14 @@ class AndroidIndependentCleaner:
         fixed_dependencies = {}
         for cycle in snapshot['cycles']:
             cycle_id = cycle['id']
+            if cycle.get('status')=='archived':
+                continue
             members = [b for b in builds.values() if b['cycle_id']==cycle_id]
             if not members or any((b['platform'],b['coverage_engine']) != ('android','jacoco') for b in members):
                 continue
-            refs = references(self.paths.analysis_dir,cycle_id)
+            active_round=cycle.get('current_round')
+            active_builds={b['id'] for b in members if active_round is None or b.get('round_number',1)==active_round}
+            refs = references(self.paths.analysis_dir,cycle_id,**({'build_ids':active_builds} if active_round is not None else {}))
             selected = selection(self.paths.analysis_dir,cycle_id,refs)
             known = {}
             blocked = None

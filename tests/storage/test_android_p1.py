@@ -455,7 +455,7 @@ class AndroidP1Tests(unittest.TestCase):
         run, _ = store.save_run(ios_metadata, hashlib.sha256(raw).hexdigest(), ios_metadata["run_id"] + ".profraw", io.BytesIO(raw), 1000)
         self.assertTrue(run["analyzable"])
         with sqlite3.connect(self.root / "db") as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (8,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (9,))
             self.assertEqual(set(db.execute("SELECT cycle_id,requested_generation FROM cycle_analysis_states")),
                              {(ios_cycle["id"], 1), (self.cycle["id"], 1)})
             self.assertEqual(set(db.execute("SELECT platform,coverage_engine FROM builds")), {("ios","llvm"),("android","jacoco")})

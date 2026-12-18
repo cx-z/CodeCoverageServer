@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument('--android-independent',action='store_true',
         help='audit only redundant Android independent results; apply is offline only')
+    parser.add_argument('--mr-round',nargs=2,metavar=('CYCLE_ID','ROUND'),help='offline final MR retirement for one exact archived round')
     parser.add_argument('--plan',type=Path,
         help='Android exact plan: create exclusively on dry-run, read and revalidate on apply')
     return parser
@@ -55,7 +56,17 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
     parsed = build_parser().parse_args(arguments)
     try:
         paths = ServerDeploymentConfiguration.load().runtime_paths
-        if parsed.android_independent:
+        if parsed.mr_round:
+            from ioscoverage.lifecycle.mr_retirement import MRRoundRetirement
+            if parsed.android_independent or (parsed.apply and parsed.plan is None):
+                raise RuntimeCleanupError('reviewed_plan_required','Use --mr-round CYCLE ROUND --plan FILE; do not combine cleaner modes')
+            expected=json.loads(parsed.plan.read_bytes()) if parsed.apply else None
+            result=MRRoundRetirement(paths).run(parsed.mr_round[0],int(parsed.mr_round[1]),apply=parsed.apply,expected_plan=expected)
+            if parsed.plan is not None and not parsed.apply:
+                if parsed.plan.resolve().is_relative_to(paths.root):
+                    raise RuntimeCleanupError('plan_path_invalid','Store the exact plan outside runtime_root')
+                _write_plan(parsed.plan,result)
+        elif parsed.android_independent:
             from ioscoverage.lifecycle.android_independent_cleanup import AndroidIndependentCleaner
             if parsed.apply and parsed.plan is None:
                 raise RuntimeCleanupError('reviewed_plan_required','Use --plan with a reviewed Android dry-run')

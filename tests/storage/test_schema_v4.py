@@ -61,7 +61,7 @@ class SchemaV4MigrationTests(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
-        self.assertEqual(version, 8)
+        self.assertEqual(version, 9)
         self.assertTrue(
             {"platform_users", "web_sessions", "cycle_submitters",
              "mr_mark_state", "mr_mark_observations", "mr_line_marks", "mcp_tokens"}.issubset(tables)
@@ -135,21 +135,25 @@ class SchemaV4MigrationTests(unittest.TestCase):
                     "5" * 64,
                 ),
             )
+            from tests.round_schema_fixture import remove_round_schema
+            remove_round_schema(connection)
             connection.execute("DROP TABLE mcp_tokens")
             connection.execute("PRAGMA user_version = 3")
             before = {
                 table: connection.execute("SELECT * FROM " + table).fetchall()
                 for table in ("coverage_cycles", "builds", "runs", "cycle_analysis_states")
             }
+        with sqlite3.connect(str(self.database)) as connection:
+            columns={table:[row[1] for row in connection.execute("PRAGMA table_info("+table+")")] for table in before}
         self.make_store()
         with sqlite3.connect(str(self.database)) as connection:
             after = {
-                table: connection.execute("SELECT * FROM " + table).fetchall()
+                table: connection.execute("SELECT " + ",".join(columns[table]) + " FROM " + table).fetchall()
                 for table in ("coverage_cycles", "builds", "runs", "cycle_analysis_states")
             }
             version = connection.execute("PRAGMA user_version").fetchone()[0]
         self.assertEqual(before, after)
-        self.assertEqual(version, 8)
+        self.assertEqual(version, 9)
 
     def test_future_database_version_is_rejected_without_mutation(self) -> None:
         """Fails closed before applying schema statements to an unknown future database."""

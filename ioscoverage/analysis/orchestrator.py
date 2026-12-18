@@ -82,7 +82,7 @@ class CycleAnalysisOrchestrator:
             configuration.analysis_root.parent
         )
 
-    def analyze(self, cycle_id: str) -> CycleAnalysisOrchestrationResult:
+    def analyze(self, cycle_id: str, round_number=None) -> CycleAnalysisOrchestrationResult:
         """Runs or reuses the complete immutable analysis selected from one DB snapshot."""
 
         cycle_id = self._normalize_uuid(cycle_id, "cycle_id", "snapshot")
@@ -91,7 +91,7 @@ class CycleAnalysisOrchestrator:
         identity_sha: Optional[str] = None
         stage = "snapshot"
         try:
-            snapshot = self._load_snapshot(cycle_id)
+            snapshot = self._load_snapshot(cycle_id, round_number)
             if self.configuration.project_registry is not None:
                 definition = self.configuration.project_registry.require(snapshot["cycle"]["project"])
                 if (definition.platform, definition.coverage_engine) == ("android", "jacoco"):
@@ -242,7 +242,7 @@ class CycleAnalysisOrchestrator:
             self._publish_failure(staging_dir, cycle_id, identity_sha, wrapped)
             raise wrapped from error
 
-    def _load_snapshot(self, cycle_id: str) -> Dict[str, object]:
+    def _load_snapshot(self, cycle_id: str, round_number=None) -> Dict[str, object]:
         """Reads Cycle, Builds, and Runs in one read-only SQLite transaction."""
 
         connection = self._readonly_database()
@@ -255,19 +255,37 @@ class CycleAnalysisOrchestrator:
                 raise CycleAnalysisOrchestrationError(
                     "snapshot", "cycle_not_found", "cycle_id is not registered"
                 )
+            from ioscoverage.storage.cycle_rounds import round_row
+            has_rounds=connection.execute("SELECT 1 FROM sqlite_master WHERE name='cycle_rounds'").fetchone() is not None
+            owner = round_row(connection,cycle_id,round_number) if has_rounds else dict(round_number=1,lifecycle='active',head_sha=cycle_row['head_sha'])
+            if owner is None or owner['lifecycle']=='archived':
+                raise CycleAnalysisOrchestrationError('snapshot','cycle_round_ended','This testing round is archived')
+            cycle = dict(cycle_row)
+            cycle['round_number'] = owner['round_number']
+            if owner['lifecycle'] != 'active' or round_number is not None:
+                cycle['head_sha'] = owner['head_sha']
             build_rows = connection.execute(
-                "SELECT * FROM builds WHERE cycle_id = ? ORDER BY created_at, id", (cycle_id,)
+                ("SELECT * FROM builds WHERE cycle_id = ? AND round_number=? ORDER BY created_at, id" if has_rounds else "SELECT * FROM builds WHERE cycle_id=? ORDER BY created_at,id"), ((cycle_id,owner["round_number"]) if has_rounds else (cycle_id,))
             ).fetchall()
             build_ids = [str(row["id"]) for row in build_rows]
-            parameters: List[object] = [cycle_id]
-            run_sql = "SELECT * FROM runs WHERE cycle_id = ?"
-            if build_ids:
+            parameters: List[object] = [cycle_id,owner["round_number"]] if has_rounds else [cycle_id]
+            run_sql = "SELECT * FROM runs WHERE cycle_id = ? AND round_number=?" if has_rounds else "SELECT * FROM runs WHERE cycle_id=?"
+            if has_rounds:
+                # Reject inconsistent receipts rather than importing or silently dropping them.
+                mismatch=connection.execute(
+                    "SELECT 1 FROM runs r JOIN builds b ON b.id=r.build_id "
+                    "WHERE (r.cycle_id=? AND r.round_number=? OR b.cycle_id=? AND b.round_number=?) "
+                    "AND (r.cycle_id<>b.cycle_id OR r.round_number<>b.round_number) LIMIT 1",
+                    (cycle_id,owner["round_number"],cycle_id,owner["round_number"])).fetchone()
+                if mismatch:
+                    raise CycleAnalysisOrchestrationError("snapshot","run_build_round_mismatch","Run and Build testing round ownership differs")
+            if build_ids and not has_rounds:
                 run_sql += " OR build_id IN ({})".format(",".join("?" for _ in build_ids))
                 parameters.extend(build_ids)
             run_sql += " ORDER BY build_id, id"
             run_rows = connection.execute(run_sql, parameters).fetchall()
             snapshot = {
-                "cycle": dict(cycle_row),
+                "cycle": cycle,
                 "builds": [dict(row) for row in build_rows],
                 "runs": [dict(row) for row in run_rows],
             }

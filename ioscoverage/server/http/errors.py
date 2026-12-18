@@ -56,22 +56,24 @@ class ErrorResponseMixin:
     def _send_report_error(self, error: CoverageReportError) -> None:
         """Maps bounded report failures without exposing filesystem evidence."""
 
-        if error.code in ("cycle_not_found", "report_file_not_found"):
+        if error.code == "report_retired":
+            status = HTTPStatus.GONE
+        elif error.code in ("cycle_not_found", "report_file_not_found"):
             status = HTTPStatus.NOT_FOUND
         elif error.code in ("invalid_uuid", "page_version_unverified", "line_not_markable"):
             status = HTTPStatus.BAD_REQUEST
-        elif error.code in ("report_not_available", "presentation_expired"):
+        elif error.code in ("report_not_available", "presentation_expired", "cycle_round_ended", "round_not_archived"):
             status = HTTPStatus.CONFLICT
         else:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
         self._log_event("report_request_rejected", level=logging.WARNING, reason=error.code)
-        self._send_json(status, {"error": error.code, "message": error.message})
+        self._send_json(status, {"error": error.code, "message": error.message, **({"archive_url":error.archive_url} if hasattr(error,"archive_url") else {})})
     def _send_analysis_error(self, error: Exception) -> None:
         """Maps state/scheduler errors without exposing internal exception details."""
 
         code = getattr(error, "code", "analysis_state_error")
         message = getattr(error, "message", "analysis state request failed")
-        status = HTTPStatus.NOT_FOUND if code == "cycle_not_found" else (
+        status = HTTPStatus.CONFLICT if code == "cycle_round_ended" else HTTPStatus.NOT_FOUND if code == "cycle_not_found" else (
             HTTPStatus.SERVICE_UNAVAILABLE
             if code == "analysis_scheduler_stopping"
             else HTTPStatus.BAD_REQUEST
@@ -112,7 +114,7 @@ class ErrorResponseMixin:
             status = HTTPStatus.SERVICE_UNAVAILABLE
         elif code.endswith("_not_found"):
             status = HTTPStatus.NOT_FOUND
-        elif code in ("run_id_conflict", "build_id_conflict", "storage_conflict"):
+        elif code in ("run_id_conflict", "build_id_conflict", "storage_conflict", "cycle_round_ended", "round_confirmation_required", "round_build_required", "build_round_conflict"):
             status = HTTPStatus.CONFLICT
         elif code in (
             "request_too_large",

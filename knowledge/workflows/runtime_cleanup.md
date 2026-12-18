@@ -195,3 +195,27 @@ The Android [Build source projection](../../docs/android_build_source_projection
 The versioned facts under `analysis/mr-line-state` are independent of original evidence for the MR view. They carry fixed Git source anchors and are outside both cleaners' candidate namespaces. Existing LLVM independent pointers and retained Build baselines, and JaCoCo's formal, historical, recovery and exact-keeper closure, still protect their referenced results. The compact state alone cannot authorize deletion.
 
 Run the isolated acceptance in [MR evidence retirement](../../docs/mr_line_state.md) before treating a candidate as retired. Temporarily quarantine the exact candidate in a disposable runtime, restart the reader, compare the row decisions, summaries, measurement eligibility and source restoration, then restore it to audit dependencies through the engine's existing dry-run. Formal and analysis dependency protection still governs any subsequent apply.
+
+## Explicit final MR retirement
+
+`cleanup_runtime_data.py --mr-round CYCLE ROUND --plan FILE` is a separate
+offline exact-plan branch in `lifecycle/mr_retirement.py`. It never joins startup/
+periodic deletion. Apply requires stopped/drained readers and continuous runtime
+lock ownership. A fully verified MR archive takes over display responsibility;
+only then can whole old formal/independent/retained trees and exact original
+payload/artifact files become candidates. Android reuses the existing full
+formal/history/recovery proof and protects shared fixed consumers. Unknown or
+unresolved dependencies retain the round. A SQLite ledger and the optional
+`SecureRuntimeDeletion` operation observer record quarantine names and per-item
+progress for exact reapplication after interruption. Every resume rechecks the
+same legacy/managed failed-input and staging recovery boundaries as planning,
+including the identities of bounded audit diagnostic keepers, while retaining the
+original reviewed candidates. A new consumer stops further isolation/deletion.
+Original metadata/receipts,
+archives, Git and backups remain. [Operational contract](../../docs/mr_final_archive.md).
+
+Ordinary LLVM snapshots normalize per-round task identities back to their owning
+Cycle and keep all non-active round generations protected. They do not treat an
+older archived task as the new round's latest success or automatically expand
+final-round retirement. A07 also skips an archived current Cycle; mixed earlier
+formal/recovery closure remains conservative until explicit retirement.

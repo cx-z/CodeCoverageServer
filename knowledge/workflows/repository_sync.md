@@ -1,6 +1,6 @@
 # Registered MR repository synchronization
 
-1. **Entry:** automatic service startup and a 60-second periodic sweep; Cycle creation/reuse queues an immediate request. Only persisted Cycles with an MR are discovered. Closed MRs are not fetched and remain discoverable if later reopened. No browser request is required.
+1. **Entry:** automatic service startup and a 60-second periodic sweep; Cycle creation/reuse queues an immediate request. Only persisted Cycles with an MR are discovered. Production lifecycle observation also accepts closed/merged MRs for finalization; fixed-only retention does not require their source branch. Archived rounds remain discoverable for reopening. No browser request is required.
 2. **Call chain:** `ProbeHTTPServer` lifecycle -> `server/repository_sync.py` (`RepositorySyncService`) -> CoverageStore Cycle reads -> registry-bounded GitLab MR GET -> `integrations/git_sync.py` (`GitRepositorySynchronizer`). The returned project/IID must match the Cycle. Every sweep fetches both branch tips, even if MR head/diff refs are unchanged, so target-only pushes are not missed.
 3. **Repository selection:** Cycle.project -> startup-fixed ProjectRegistry repository. `origin` must identify the same registered GitLab host and project using HTTPS, SSH URL, or SCP-style SSH. The server uses existing noninteractive Git read credentials, never its GitLab API token. Both source and target branches must exist in that origin; unregistered/fork remotes are not guessed.
 4. **Writes:** explicit source/target refspecs populate only `refs/ioscoverage/branches/<branch-name-hash>`. Exact MR base/start/head and requested Build SHAs are checked as commit objects and retained under `refs/ioscoverage/commits/<sha>`. Missing exact objects get a bounded SHA fetch; unavailable objects fail safely. `--refmap=` suppresses configured remote-tracking side updates. HEAD, worktree, index, local branches, ordinary remote refs and FETCH_HEAD are unchanged. No tags, pruning, submodule recursion or automatic maintenance runs.
@@ -17,3 +17,18 @@ The Git command environment preserves `core.sshCommand`, `GIT_SSH_COMMAND` and `
 Build repair passes lowercase snapshot identities, matching storage validation, while retaining the exact original manifest and its hash. Uppercase/mixed-case input remains accepted under the existing contract.
 
 Tests: `tests/integrations/test_git_sync.py`, `tests/server/test_repository_sync.py`, and the real-artifact missing-object HTTP regression in `tests/server/test_api_contracts.py`.
+
+## Lifecycle observations
+
+Production's registered-repository worker also opts into closed/merged lookup,
+commits an input cutoff immediately upon observing termination, then verifies the
+latest version. `GitRepositorySynchronizer.synchronize(fixed_only=True)` retains
+only exact registered commits when closed source branches no longer exist. The
+worker invokes the bounded `MRFinalizer` under the existing runtime/scheduler
+owners. Before finalization, ended-MR repair requests still fetch their exact
+`required_shas` through the registered fixed-only path, even while pending inputs
+block archival and the source branch is gone. Repository cancellation reaches both
+scheduler-idle and storage mutation-guard waits, allowing repository shutdown to
+join before analysis shutdown. Reopened MRs create a new round; previously blocked cutoff rounds keep
+independent work and finalization. Network/ref failures block rather than
+substituting the last formal report.

@@ -35,7 +35,7 @@ class GitRepositorySynchronizer:
         self.command_timeout_seconds = command_timeout_seconds
         self._active = None
 
-    def synchronize(self, merge_request, required_shas=(), *, observed_shas=()):
+    def synchronize(self, merge_request, required_shas=(), *, observed_shas=(), fixed_only=False):
         """Retains required refs and returns failure codes for optional historical refs."""
 
         definition = self.registry.require(merge_request.project)
@@ -44,7 +44,7 @@ class GitRepositorySynchronizer:
                                  merge_request.head_sha, *required_shas))))
         if any(not isinstance(sha, str) or not GIT_SHA_PATTERN.fullmatch(sha) for sha in (*shas, *observed_shas)):
             raise RepositorySyncError("repository_sync_invalid_sha", "required commit identity is invalid")
-        branches = sorted(set((merge_request.source_branch, merge_request.target_branch)))
+        branches = [] if fixed_only else sorted(set((merge_request.source_branch, merge_request.target_branch)))
         for branch in branches:
             if (not isinstance(branch, str) or not branch or branch.startswith("-")
                     or any(char in branch for char in ("\0", "\n", "\r"))):
@@ -58,7 +58,8 @@ class GitRepositorySynchronizer:
         # Private refs never move a developer branch, index, worktree or normal remote refs.
         refspecs = ["+refs/heads/{}:refs/ioscoverage/branches/{}".format(
             branch, hashlib.sha256(branch.encode("utf-8")).hexdigest()) for branch in branches]
-        self._fetch(repository.path, refspecs)
+        if refspecs:
+            self._fetch(repository.path, refspecs)
         for sha in shas:
             self._retain_commit(repository.path, sha)
         failed_observations = []

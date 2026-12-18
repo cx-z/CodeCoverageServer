@@ -379,3 +379,12 @@ sidecar retain raw-hit validity but cannot authorize new compiled exclusions.
 The reader likewise retains raw counters from a completed version-1 sidecar,
 while declining its compiled exclusions under the stronger coordinate rule.
 No public resolver JSON keys or strict DOM/SHA validation rules change.
+
+## Ended MR lifecycle
+
+Final MR archives replace old formal/full-Build-source reading responsibility;
+original Android artifacts and raw/fixed/formal/history trees retire only through
+the explicit offline exact-plan closure proof. Reopened rounds require a new
+Build and a `round_confirmation` multipart envelope frozen during prepare. Exec
+Run and original strict receipt formats remain unchanged. See
+[final MR archives](mr_final_archive.md) for compatibility and failure behavior.

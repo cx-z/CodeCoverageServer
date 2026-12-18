@@ -115,6 +115,8 @@ class MergeRequestCoverageResolver:
             return self._document(status, False, False, mr_document, None, None, None)
 
         cycle_id = str(cycle["id"])
+        if hasattr(self.coverage_store,'get_round') and self.coverage_store.get_round(cycle_id)['lifecycle']=='archived':
+            raise CoverageReportError('report_retired','The formal report retired; use MR presentation schema 2')
         try:
             state = self.analysis_state_store.get_state(cycle_id)
         except AnalysisStateStoreError as error:
@@ -174,10 +176,19 @@ class MergeRequestCoverageResolver:
             report_document,
         )
 
-    def resolve_cycle_presentation(self, cycle_id, page_version=None, presentation_id=None, file_id=None):
+    def resolve_cycle_presentation(self, cycle_id, page_version=None, presentation_id=None, file_id=None, round_number=None):
         """Issues a Cycle snapshot after recording any verified current MR version."""
 
         cycle = self.coverage_store.get_cycle(cycle_id)
+        reader=self._archive_reader()
+        if reader is not None:
+            if file_id is not None and any(r['archive_id']==presentation_id for r in self.coverage_store.list_rounds(cycle_id)):
+                return reader.detail(cycle_id,page_version,presentation_id,file_id)
+            owner=self.coverage_store.get_round(cycle_id,round_number)
+            if owner['lifecycle']=='archived':
+                return reader.view(owner)
+            if round_number is not None and round_number != cycle['round_number']:
+                raise CoverageReportError('round_not_archived','This previous round is still blocked; its archive is not yet available')
         mr_url = cycle.get("mr_url")
         if not mr_url:
             if file_id is not None:
@@ -212,6 +223,8 @@ class MergeRequestCoverageResolver:
             result = self._project_cycle_diff(mr_url, cycle, result, version)
         else:
             result = self._project_presentation(mr_url, version["id"], result, version["diff"], cycle_web=True)
+        if hasattr(self.coverage_store,'archive_history'):
+            result.update(round_number=cycle['round_number'],lifecycle=cycle['lifecycle'],archives=cycle['archives'])
         return result
 
     def _attach_cycle_marks(self, result, scope, base_id, base, base_input, discovery_id=None):
@@ -238,6 +251,9 @@ class MergeRequestCoverageResolver:
 
     def _cycle_presentation_snapshot(self, cycle_id, page_version, presentation_id):
         """Pins a Cycle-owned immutable snapshot under its issued page identity."""
+        reader=self._archive_reader()
+        if reader is not None and any(r['archive_id']==presentation_id for r in self.coverage_store.list_rounds(cycle_id)):
+            return reader.snapshot(cycle_id,page_version,presentation_id)[1]
         derived = self.mark_observer is not None
         scope, snapshot = self._presentation_snapshot(presentation_id, derived=derived)
         if snapshot["cycle_id"] != cycle_id or scope[2] != page_version:
@@ -302,6 +318,9 @@ class MergeRequestCoverageResolver:
     def write_cycle_mark(self, cycle_id, actor, payload):
         """Resolves current evidence and checks the live MR again before the short write."""
 
+        owner=self.coverage_store.get_round(cycle_id) if hasattr(self.coverage_store,'get_round') else None
+        if owner is not None and owner['lifecycle']!='active':
+            raise CoverageReportError('cycle_round_ended','This testing round is read-only')
         view = self.resolve_cycle_presentation(cycle_id)
         if self.mark_observer is None or not view["presentation_id"]:
             raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
@@ -356,7 +375,7 @@ class MergeRequestCoverageResolver:
         cycle_id = str(cycle["id"])
         generation = result["analysis"]["completed_generation"]
         identity = {"version": "cycle-diff-only/6", "scope": scope, "cycle_id": cycle_id,
-                    "diff": version["diff"], "generation": generation}
+                    "diff": version["diff"], "generation": generation, "round": cycle.get("round_number",1)}
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
         def create_snapshot():
@@ -369,7 +388,7 @@ class MergeRequestCoverageResolver:
                     cycle_id, version["diff"], [])
             except LOCAL_ERRORS as error:
                 raise CoverageReportError("mr_data_unavailable", "Current MR Git data is unavailable") from error
-            return {**snapshot, "cycle_id": cycle_id, "generation": generation, "strict_match": False}
+            return {**snapshot, "cycle_id": cycle_id, "round_number": cycle.get("round_number",1), "generation": generation, "strict_match": False}
 
         presentation_id, snapshot = self._cached_presentation(key, scope, create_snapshot)
         if self.mark_observer is not None:
@@ -394,12 +413,28 @@ class MergeRequestCoverageResolver:
             raise CoverageReportError("page_version_unverified", "Page diff version cannot be verified")
         scope = (normalized.project.project, str(normalized.iid), page_version)
         if file_id is not None:
+            reader=self._archive_reader()
+            if reader is not None:
+                cycle=self.coverage_store.find_cycle_by_merge_request(normalized.project.project,normalized.iid)
+                if cycle is not None and any(r['archive_id']==presentation_id for r in self.coverage_store.list_rounds(cycle['id'])):
+                    _,mr,_=self._lookup_mr(mr_url)
+                    document,snapshot=reader.snapshot(cycle['id'],page_version,presentation_id,extension=extension)
+                    if extension and (self.gitlab_client.fetch_version_refs(mr_url,page_version)!=mr['diff'] or mr['diff']!=document['observation']['diff']):
+                        raise CoverageReportError('page_version_unverified','GitLab page does not match final MR archive')
+                    detail=reader.detail_from_snapshot(document,snapshot,page_version,presentation_id,file_id,extension=extension)
+                    if extension:
+                        detail['file'].update(measurable=0,changed_line_coverage_percent=None)
+                    return detail
             derived = cycle_web and self.mark_observer is not None
             issued_scope, snapshot = self._presentation_snapshot(presentation_id, derived=derived)
             if derived:
                 scope = (*scope, "cycle_web")
             if issued_scope != scope or file_id not in snapshot["details"]:
                 raise CoverageReportError("presentation_expired", "MR presentation must be refreshed")
+            if extension and hasattr(self.coverage_store,'get_round'):
+                current=self.coverage_store.get_round(snapshot['cycle_id'])
+                if snapshot.get('round_number',1)!=current['round_number']:
+                    raise CoverageReportError('presentation_expired','The current testing round must be refreshed')
             detail = {"schema_version": 2, "presentation_id": presentation_id, "page_version": page_version,
                       "cycle_id": snapshot["cycle_id"], "mr_iid": scope[1], "generation": snapshot["generation"],
                       **copy.deepcopy(snapshot["details"][file_id])}
@@ -408,6 +443,20 @@ class MergeRequestCoverageResolver:
             if extension and not snapshot["strict_match"]:
                 detail["file"].update(measurable=0, changed_line_coverage_percent=None)
             return detail
+        # Archive reads on GitLab still require live page/version/three-ref verification.
+        reader=self._archive_reader()
+        if reader is not None:
+            _,mr,cycle=self._lookup_mr(mr_url)
+            if cycle is not None:
+                owner=self.coverage_store.get_round(cycle['id'])
+                if owner['lifecycle']=='archived':
+                    view=reader.view(owner,extension=True)
+                    refs=self.gitlab_client.fetch_version_refs(mr_url,page_version)
+                    if refs!=mr['diff'] or mr['diff']!=view['mr']['diff'] or page_version!=view['page_version']:
+                        raise CoverageReportError('page_version_unverified','GitLab page does not match final MR archive')
+                    if extension and view['projection'] is not None:
+                        self._extension_categories(view['projection'])
+                    return view
         result = self.resolve(mr_url, for_presentation=True)
         page_diff = (self.gitlab_client.fetch_version_refs(mr_url, page_version)
                      if result["report"] is not None else None)
@@ -456,6 +505,7 @@ class MergeRequestCoverageResolver:
             result.update(status="page_version_unverified", can_annotate=False)
             return result
         cycle_id = result["cycle"]["id"]
+        round_number=self.coverage_store.get_round(cycle_id)["round_number"] if hasattr(self.coverage_store,"get_round") else 1
         report = self._mr_report_reference(cycle_id)
         reference = result["report"]
         if any(report.get(field) != reference.get(field) for field in ("generation", "current_build_id", "updated_at")):
@@ -474,7 +524,7 @@ class MergeRequestCoverageResolver:
             line_state, discovery_failed = None, True
         # A failed directory read must never share the successfully empty input.
         initial_references = line_state.references if line_state is not None else None
-        key = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, initial_references)
+        key = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, initial_references, round_number)
 
         def create_snapshot():
             """Computes a request-confined projection outside cache locks."""
@@ -514,13 +564,13 @@ class MergeRequestCoverageResolver:
                 except (OSError, ValueError, sqlite3.Error):
                     logging.getLogger(__name__).warning("mr_line_state_publication_failed")
                     snapshot = {**snapshot, "retryable": True}
-            snapshot = {**snapshot, "cycle_id": cycle_id, "generation": report["generation"], "strict_match": strict}
+            snapshot = {**snapshot, "cycle_id": cycle_id, "round_number": round_number, "generation": report["generation"], "strict_match": strict}
             if line_state is not None:
                 references = tuple(sorted(set(initial_references) | set(published_references)))
                 snapshot["_line_state_references"] = list(references)
                 if published_references:
                     # Only alias the exact revision this snapshot incorporated.
-                    alias = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, references)
+                    alias = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, references, round_number)
                     return snapshot, alias
             return snapshot
 
@@ -540,18 +590,37 @@ class MergeRequestCoverageResolver:
             "analysis_failed" if analysis_status == "failed" else "ready")
         return result
 
+    def _archive_reader(self):
+        if not hasattr(self.coverage_store,'get_round') or getattr(self.report_store,'analysis_root',None) is None:
+            return None
+        from ioscoverage.server.mr_archive_reader import MRArchiveReader
+        return MRArchiveReader(self.coverage_store,self._archive_document)
+
+    def _archive_document(self,owner):
+        """Validate once under the shared cold slots; retain immutable data in the bounded cache.
+
+        Archive IDs bind all bytes. Reuse the existing derived-value cache/Future
+        ownership without serializing or copying the full archive for each MCP page.
+        """
+        from ioscoverage.storage.mr_archive import MRArchiveStore
+        key='mr-archive:'+owner['cycle_id']+':'+str(owner['round_number'])+':'+owner['archive_id']
+        _,document=self._cached_presentation(key,('mr_archive',owner['cycle_id'],owner['round_number']),
+            lambda:MRArchiveStore(self.report_store.analysis_root).load(owner),derived=True)
+        return document
+
     def _line_state(self, project, cycle_id, report):
         """Opens compact state only for a verified report and registered Cycle."""
         analysis_root = getattr(self.report_store, "analysis_root", None)
         if analysis_root is not None and report is not None:
             engine = "jacoco" if report.get("coverage_engine") == "jacoco" else "llvm"
-            return MRLineState(analysis_root, project, cycle_id, engine)
+            return MRLineState(analysis_root, project, cycle_id, engine,
+                self.coverage_store.get_round(cycle_id)["round_number"] if hasattr(self.coverage_store,"get_round") else 1)
         return None
 
     @staticmethod
-    def _mr_projection_input(scope, cycle_id, diff, report, independent, retained):
+    def _mr_projection_input(scope, cycle_id, diff, report, independent, retained, round_number=1):
         """Binds the formal result, independent inputs and compact line-state revision."""
-        identity = {"version": "mr-lines/26", "scope": scope, "cycle_id": cycle_id, "diff": diff,
+        identity = {"version": "mr-lines/27", "scope": scope, "cycle_id": cycle_id, "round_number": round_number, "diff": diff,
                     "generation": report["generation"], "build_id": report["current_build_id"],
                     "orchestration": report["orchestration_input_sha256"], "inputs": report["cycle_input_set_sha256"],
                     "independent_evidence": independent, "retained": retained}

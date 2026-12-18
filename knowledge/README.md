@@ -70,6 +70,7 @@ See [architecture](architecture.md) for allowed dependencies and [invariants](in
 | Git, GitLab or Xcode validation | `modules/integrations.md` and the calling workflow |
 | MR commits missing locally / automatic source-target synchronization | `modules/integrations.md`, `workflows/repository_sync.md` |
 | CLI or startup script | `modules/tools.md` |
+| Ended MR archives, testing rounds, replay or offline retirement | `modules/storage.md`, `workflows/coverage_report.md`, `workflows/runtime_cleanup.md`; contract `docs/mr_final_archive.md` |
 | Runtime growth, retained evidence, or cleanup | `modules/storage.md`, `modules/analysis.md`, `workflows/runtime_cleanup.md` |
 | Public repository safety or release-candidate scan | `modules/tools.md`, `invariants.md` |
 | Unsure where a symptom belongs | `code_map.md` |

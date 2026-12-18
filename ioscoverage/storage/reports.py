@@ -118,12 +118,24 @@ class CoverageReportStore:
 
         cycle_id = self._normalize_uuid(cycle_id)
         try:
+            allowed=self._round_build_ids(cycle_id)
             if report.get("coverage_engine") == "jacoco":
                 from ioscoverage.storage.android_evidence import references
-                return references(self.analysis_root, cycle_id)
-            return BuildEvidenceStore(self.analysis_root).references(cycle_id)
+                return references(self.analysis_root, cycle_id,**({'build_ids':allowed} if allowed is not None else {}))
+            return BuildEvidenceStore(self.analysis_root).references(cycle_id,**({'build_ids':allowed} if allowed is not None else {}))
         except (OSError, ValueError) as error:
             raise CoverageReportError("report_result_invalid", "Independent evidence identity is unavailable") from error
+
+    def _round_build_ids(self,cycle_id):
+        """Filter discovery before reading any earlier round's directory or pointer."""
+        if not getattr(self.state_store,'has_rounds',False):
+            return None
+        task=self.state_store._task_key(cycle_id)
+        with self.state_store._database() as connection:
+            owner=connection.execute('SELECT round_number FROM cycle_rounds WHERE task_id=?',(task,)).fetchone()
+            if owner is None:
+                return None
+            return {r[0] for r in connection.execute('SELECT id FROM builds WHERE cycle_id=? AND round_number=?',(cycle_id,owner[0]))}
 
     def get_mr_evidence_references(self, cycle_id, report, *, discovered=None):
         """Selects discovery inputs; Android selection is deferred to cold evidence loading."""
@@ -287,6 +299,13 @@ class CoverageReportStore:
         """Loads latest success, retrying once if its identity advances during the read."""
 
         cycle_id = self._normalize_uuid(cycle_id)
+        if getattr(self.state_store,'has_rounds',False):
+            task=self.state_store._task_key(cycle_id)
+            owner=self.state_store.task_round(task)
+            if owner['lifecycle']=='archived':
+                error=CoverageReportError('report_retired','The formal Build report has retired; view the final MR archive')
+                error.archive_url='/cycles/'+cycle_id+'?round_number='+str(owner['round_number'])
+                raise error
         state = self._read_state(cycle_id)
         for attempt in range(2):
             identity = self._state_identity(state)

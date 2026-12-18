@@ -65,7 +65,7 @@ class ProcessCycleAnalysisOrchestrator:
         self._unconfirmed_attempt: Optional[Path] = None
         self._stopping = False
 
-    def analyze(self, cycle_id: str) -> CycleAnalysisOrchestrationResult:
+    def analyze(self, cycle_id: str, round_number=None) -> CycleAnalysisOrchestrationResult:
         """Archives only the workspace belonging to a confirmed stopped process group."""
         self.has_active_process_group()
         attempt_id = uuid.uuid4().hex
@@ -74,7 +74,7 @@ class ProcessCycleAnalysisOrchestrator:
         except (FileNotFoundError, ValueError):
             directory = None
         try:
-            result = self._analyze(cycle_id, attempt_id, directory)
+            result = self._analyze(cycle_id, attempt_id, directory, round_number)
         except CycleAnalysisOrchestrationError as error:
             if error.code != "analysis_worker_termination_failed":
                 self._finish_diagnostics(directory, error.stage, error.code, error.message)
@@ -93,7 +93,7 @@ class ProcessCycleAnalysisOrchestrator:
                     "Android diagnostic workspace could not be archived")
 
     def _analyze(
-        self, cycle_id: str, attempt_id: str, directory: Optional[Path]
+        self, cycle_id: str, attempt_id: str, directory: Optional[Path], round_number=None
     ) -> CycleAnalysisOrchestrationResult:
         """Executes one attempt without allowing shutdown to leave child commands alive."""
         with self._lock:
@@ -106,6 +106,10 @@ class ProcessCycleAnalysisOrchestrator:
             command = list(self.command_factory(cycle_id))
             environment = dict(os.environ)
             environment[ATTEMPT_ENV] = attempt_id
+            if round_number is not None:
+                environment["COVERAGE_ROUND_NUMBER"] = str(round_number)
+            else:
+                environment.pop("COVERAGE_ROUND_NUMBER",None)
             environment.pop(RUNTIME_LOCK_LEASE_FD_ENV, None)
             inherited_descriptors = ()
             if self.runtime_lock_descriptor is not None:

@@ -52,3 +52,11 @@ API Key history uses bounded Previous/Next pages, replacing the list DOM for eac
 page. The server supplies usernames with each record; there is no all-account
 lookup dependency. View/request generations reject late successes and failures,
 and navigation remains disabled during in-flight paging or mutation.
+
+## Final archive display
+
+The same Cycle shell renders read-only final MR snapshots and links earlier
+round archives via `?round_number=N`. It labels archive time separately, suppresses
+formal fallback for retired/damaged archives, and uses a 60-second reopening
+refresh instead of normal analysis polling. Full Build source lists are absent
+from final archives.

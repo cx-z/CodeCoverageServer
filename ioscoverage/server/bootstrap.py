@@ -68,6 +68,7 @@ def create_server(
     cleanup_interval_seconds: float = DEFAULT_CLEANUP_INTERVAL_SECONDS,
     packaging_token: Optional[str] = None,
     enable_repository_sync: bool = True,
+    enable_mr_finalization: bool = True,
     repository_sync_interval_seconds: float = DEFAULT_REPOSITORY_SYNC_INTERVAL_SECONDS,
     termination_requested: Optional[Callable[[], bool]] = None,
 ) -> ProbeHTTPServer:
@@ -146,6 +147,11 @@ def create_server(
         if enable_repository_sync and gitlab_mr_client is not None
         else None
     )
+    if enable_mr_finalization and repository_sync_service is not None and runtime_process_lock is not None and scheduler is not None:
+        from ioscoverage.server.mr_finalization import MRFinalizer
+        repository_sync_service.finalizer = MRFinalizer(coverage_store,gitlab_mr_client,scheduler,
+            runtime_process_lock,repository_sync_service._synchronizer,
+            projection_slots=merge_request_coverage_resolver._projection_slots)
     config = ProbeConfig(
         token=token,
         data_dir=runtime_paths.data_dir,
@@ -178,6 +184,7 @@ def parse_arguments(arguments=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="0.0.0.0", help="listen address")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="listen port")
+    parser.add_argument("--disable-mr-finalization",action="store_true",help="pause MR lifecycle writers while retaining archive readers and receipt gates")
     parser.add_argument("--rotate-operator-token", action="store_true", help="rotate operator credential")
     parser.add_argument("--max-file-mib", type=int, default=5)
     parser.add_argument("--max-run-mib", type=int, default=100)
@@ -233,6 +240,7 @@ def main() -> None:
                 packaging_token=packaging_token,
                 runtime_process_lock=runtime_lock, enable_runtime_cleanup=True,
                 anonymous_read=deployment.anonymous_read,
+                enable_mr_finalization=not arguments.disable_mr_finalization,
                 termination_requested=lambda: termination.requested,
             )
         except (ArtifactValidationError, AnalysisStateStoreError, AccountStoreError, ProjectRegistryError,

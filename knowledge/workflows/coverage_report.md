@@ -238,3 +238,14 @@ projects only selected row evidence under record/byte limits, retaining the full
 immutable snapshot for counts. Web and extension full-detail contracts remain
 unchanged. A post-commit refresh failure cannot turn an annotation receipt into
 a retryable failed mutation.
+
+## Final archived MR branch
+
+`server/mr_finalization.py` invokes a fresh existing resolver/projector only after
+cutoff obligations drain and annotation cursors reach the final version. Complete
+source/rows/marks are published and fully read back before SQLite switches to
+archived. `server/mr_archive_reader.py` supplies Cycle/MCP cold reads, history
+round links and extension adaptation. Formal report/file and Android full-source
+reads return explicit `report_retired`; archive errors do not authorize fallback.
+Extension still verifies the live latest version and row three-ref identities.
+Archive views do not issue annotation writes. [Contract](../../docs/mr_final_archive.md).

@@ -12,12 +12,13 @@ from typing import Dict, Iterator, List, Mapping, Optional
 
 ANALYSIS_STATE_SCHEMA_VERSION = 1
 ANALYSIS_DATABASE_USER_VERSION = 3
-MAX_DATABASE_USER_VERSION = 8
+MAX_DATABASE_USER_VERSION = 9
 ANALYSIS_STATUSES = ("idle", "queued", "running", "succeeded", "failed")
 ANALYSIS_TRIGGERS = (
     "run_uploaded",
     "pending_runs_promoted",
     "manual_retry",
+    "mr_finalizing",
     "service_restart_recovery",
 )
 
@@ -34,7 +35,7 @@ class AnalysisStateStoreError(Exception):
 
 
 class AnalysisStateStore:
-    """Owns short SQLite transactions for one row per Cycle scheduling state."""
+    """Owns one scheduling row per durable round task; legacy round one uses the Cycle UUID."""
 
     def __init__(self, database_path: Path):
         """Applies the additive analysis-state migration without rewriting existing tables."""
@@ -45,13 +46,41 @@ class AnalysisStateStore:
                 "database_not_found", "coverage SQLite database is missing"
             )
         self._initialize_schema()
+        self._bound_task = None
+        with self._database() as connection:
+            self.has_rounds = connection.execute("SELECT 1 FROM sqlite_master WHERE name='cycle_rounds'").fetchone() is not None
+
+    def for_task(self, task_id):
+        """Return a request-confined state facade pinned to a durable round task."""
+        import copy
+        scoped = copy.copy(self)
+        scoped._bound_task = task_id
+        return scoped
+
+    def task_round(self, task_id):
+        if not self.has_rounds:
+            return dict(cycle_id=task_id,round_number=1,task_id=task_id,lifecycle='active')
+        with self._database() as connection:
+            row = connection.execute('SELECT * FROM cycle_rounds WHERE task_id=?',(task_id,)).fetchone()
+        if row is None:
+            raise AnalysisStateStoreError('cycle_not_found','Cycle round is not registered')
+        return dict(row)
+
+    def _task_key(self, cycle_id):
+        if not self.has_rounds:
+            return cycle_id
+        if self._bound_task is not None:
+            return self._bound_task
+        with self._database() as connection:
+            row = connection.execute('SELECT r.task_id FROM cycle_rounds r JOIN coverage_cycles c ON c.id=r.cycle_id WHERE c.id=? AND r.round_number=c.current_round',(cycle_id,)).fetchone()
+        return row[0] if row is not None else cycle_id
 
     def request_analysis(
         self, cycle_id: str, trigger: str, latest_run_id: Optional[str] = None
     ) -> Dict[str, object]:
         """Increments the requested generation and queues or coalesces one Cycle."""
 
-        cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
+        cycle_id = self._task_key(self._normalize_uuid(cycle_id, "cycle_id"))
         if trigger not in ANALYSIS_TRIGGERS or trigger == "service_restart_recovery":
             raise AnalysisStateStoreError("invalid_trigger", "analysis trigger is invalid")
         if latest_run_id is not None:
@@ -60,14 +89,24 @@ class AnalysisStateStore:
         with self._database() as connection:
             connection.execute("BEGIN IMMEDIATE")
             self._require_cycle(connection, cycle_id)
-            self.request_in_transaction(connection, cycle_id, trigger, latest_run_id, now)
+            if self.task_round(cycle_id)['lifecycle']=='archived':
+                raise AnalysisStateStoreError('cycle_round_ended','This testing round is archived')
+            self.request_in_transaction(connection, cycle_id, trigger, latest_run_id, now, task_id=cycle_id)
             connection.commit()
-        return self.get_state(cycle_id)
+        return self.for_task(cycle_id).get_state(cycle_id)
 
     @staticmethod
-    def request_in_transaction(connection, cycle_id, trigger, latest_run_id, now):
+    def request_in_transaction(connection, cycle_id, trigger, latest_run_id, now, task_id=None):
         """Queues a generation atomically with a Build or Run in the caller transaction."""
 
+        if task_id is None and connection.execute("SELECT 1 FROM sqlite_master WHERE name='cycle_rounds'").fetchone() is not None:
+            task = connection.execute("SELECT r.task_id,r.lifecycle FROM cycle_rounds r JOIN coverage_cycles c ON c.id=r.cycle_id WHERE c.id=? AND r.round_number=c.current_round",(cycle_id,)).fetchone()
+            if task is not None:
+                if task['lifecycle'] == 'archived':
+                    raise AnalysisStateStoreError('cycle_round_ended','This round is archived')
+                cycle_id = task['task_id']
+        elif task_id is not None:
+            cycle_id = task_id
         row = connection.execute(
             "SELECT * FROM cycle_analysis_states WHERE cycle_id = ?", (cycle_id,)
         ).fetchone()
@@ -99,14 +138,14 @@ class AnalysisStateStore:
     def get_state(self, cycle_id: str) -> Dict[str, object]:
         """Returns persisted state or a read-only synthesized idle state."""
 
-        cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
+        cycle_id = self._task_key(self._normalize_uuid(cycle_id, "cycle_id"))
         with self._database() as connection:
             self._require_cycle(connection, cycle_id)
             row = connection.execute(
                 "SELECT * FROM cycle_analysis_states WHERE cycle_id = ?", (cycle_id,)
             ).fetchone()
         if row is None:
-            return self._idle_state(cycle_id)
+            return self._idle_state(self.task_round(cycle_id)["cycle_id"] if self.has_rounds else cycle_id)
         return self._row_state(row)
 
     def recover_interrupted(self) -> List[str]:
@@ -115,8 +154,10 @@ class AnalysisStateStore:
         now = self._utc_now()
         with self._database() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            live_round = (" AND EXISTS (SELECT 1 FROM cycle_rounds r WHERE r.task_id=cycle_analysis_states.cycle_id AND r.lifecycle!='archived')"
+                          if self.has_rounds else '')
             rows = connection.execute(
-                "SELECT cycle_id FROM cycle_analysis_states WHERE status = 'running' ORDER BY cycle_id"
+                "SELECT cycle_id FROM cycle_analysis_states WHERE status = 'running'"+live_round+" ORDER BY cycle_id"
             ).fetchall()
             cycle_ids = [str(row["cycle_id"]) for row in rows]
             if cycle_ids:
@@ -127,7 +168,7 @@ class AnalysisStateStore:
                         recovery_count = recovery_count + 1,
                         last_trigger = 'service_restart_recovery', requested_at = ?
                     WHERE status = 'running'
-                    """,
+                    """+live_round,
                     (now,),
                 )
             connection.commit()
@@ -141,16 +182,17 @@ class AnalysisStateStore:
                 """
                 SELECT cycle_id FROM cycle_analysis_states
                 WHERE status = 'queued'
-                ORDER BY requested_at, cycle_id
-                """
+                """+(" AND EXISTS (SELECT 1 FROM cycle_rounds r WHERE r.task_id=cycle_analysis_states.cycle_id AND r.lifecycle!='archived')" if self.has_rounds else '')+" ORDER BY requested_at, cycle_id"
             ).fetchall()
         return [str(row["cycle_id"]) for row in rows]
 
     def claim(self, cycle_id: str) -> Optional[int]:
         """Atomically assigns the latest requested generation to the single worker."""
 
-        cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
+        cycle_id = self._task_key(self._normalize_uuid(cycle_id, "cycle_id"))
         now = self._utc_now()
+        if self.task_round(cycle_id)['lifecycle']=='archived':
+            return None
         with self._database() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -177,7 +219,7 @@ class AnalysisStateStore:
     ) -> Dict[str, object]:
         """Commits one successful generation without overwriting a newer request."""
 
-        cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
+        cycle_id = self._task_key(self._normalize_uuid(cycle_id, "cycle_id"))
         self._require_positive_generation(generation)
         required = {
             "orchestration_input_sha256",
@@ -195,7 +237,7 @@ class AnalysisStateStore:
             row = self._running_row(connection, cycle_id, generation)
             if row is None:
                 connection.commit()
-                return self.get_state(cycle_id)
+                return self.for_task(cycle_id).get_state(cycle_id)
             next_status = (
                 "queued" if int(row["requested_generation"]) > generation else "succeeded"
             )
@@ -233,7 +275,7 @@ class AnalysisStateStore:
                 ),
             )
             connection.commit()
-        return self.get_state(cycle_id)
+        return self.for_task(cycle_id).get_state(cycle_id)
 
     def complete_failure(
         self,
@@ -245,7 +287,7 @@ class AnalysisStateStore:
     ) -> Dict[str, object]:
         """Records one bounded failure while preserving the latest successful report."""
 
-        cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
+        cycle_id = self._task_key(self._normalize_uuid(cycle_id, "cycle_id"))
         self._require_positive_generation(generation)
         stage = self._bounded_text(error_stage, "error_stage")
         code = self._bounded_text(error_code, "error_code")
@@ -256,7 +298,7 @@ class AnalysisStateStore:
             row = self._running_row(connection, cycle_id, generation)
             if row is None:
                 connection.commit()
-                return self.get_state(cycle_id)
+                return self.for_task(cycle_id).get_state(cycle_id)
             next_status = "queued" if int(row["requested_generation"]) > generation else "failed"
             connection.execute(
                 """
@@ -268,7 +310,7 @@ class AnalysisStateStore:
                 (generation, next_status, now, stage, code, message, cycle_id, generation),
             )
             connection.commit()
-        return self.get_state(cycle_id)
+        return self.for_task(cycle_id).get_state(cycle_id)
 
     def _initialize_schema(self) -> None:
         """Adds the analysis task table and advances only the additive database version."""
@@ -311,7 +353,7 @@ class AnalysisStateStore:
                 );
                 CREATE INDEX IF NOT EXISTS cycle_analysis_states_status_index
                 ON cycle_analysis_states(status, requested_at, cycle_id);
-                """
+                """.replace("REFERENCES coverage_cycles(id)", "REFERENCES cycle_rounds(task_id)" if version >= 9 else "REFERENCES coverage_cycles(id)")
             )
             if version < ANALYSIS_DATABASE_USER_VERSION:
                 connection.execute("PRAGMA user_version = 3")
@@ -346,9 +388,11 @@ class AnalysisStateStore:
         """Rejects unknown Cycle identities before creating scheduling state."""
 
         row = connection.execute(
-            "SELECT 1 FROM coverage_cycles WHERE id = ?", (cycle_id,)
+            ("SELECT 1 FROM cycle_rounds WHERE task_id = ?" if self.has_rounds else "SELECT 1 FROM coverage_cycles WHERE id = ?"), (cycle_id,)
         ).fetchone()
         if row is None:
+            if self.has_rounds and connection.execute('SELECT 1 FROM cycle_rounds WHERE task_id=?',(cycle_id,)).fetchone():
+                raise AnalysisStateStoreError('cycle_round_ended','This testing round is archived')
             raise AnalysisStateStoreError("cycle_not_found", "cycle_id is not registered")
 
     def _running_row(
@@ -368,6 +412,9 @@ class AnalysisStateStore:
         """Converts one database row into an internal state document."""
 
         result = dict(row)
+        if self.has_rounds:
+            owner = self.task_round(result['cycle_id'])
+            result['cycle_id'] = owner['cycle_id']
         summary = result.pop("latest_success_summary_json")
         result["latest_success_summary"] = json.loads(summary) if summary is not None else None
         return result

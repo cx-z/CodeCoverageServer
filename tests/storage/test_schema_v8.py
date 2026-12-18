@@ -22,6 +22,8 @@ class SchemaV8MigrationTests(unittest.TestCase):
         revoked = self.tokens.create(self.user, 'Revoked', ['mcp_read'])
         self.tokens.revoke(revoked['id'], self.user)
         with sqlite3.connect(fixture.database) as db:
+            from tests.round_schema_fixture import remove_round_schema
+            remove_round_schema(db)
             db.execute('DROP INDEX mcp_tokens_owner_history_index')
             db.execute('PRAGMA user_version=7')
 
@@ -29,8 +31,8 @@ class SchemaV8MigrationTests(unittest.TestCase):
         """Captures row bytes and cursor coordinates without exposing any credentials."""
         with sqlite3.connect(self.fixture.database) as db:
             tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-            return {table: db.execute('SELECT rowid,* FROM '+table+' ORDER BY rowid').fetchall()
-                    for table in tables}
+            return {table: db.execute('SELECT rowid,'+','.join(row[1] for row in db.execute('PRAGMA table_info('+table+')') if row[1] not in ('current_round','round_number'))+' FROM '+table+' ORDER BY rowid').fetchall()
+                    for table in tables if table not in ('cycle_rounds','round_build_exceptions','retirement_records')}
 
     def upgrade(self):
         """Uses production initialization rather than calling a migration behind the facade."""
@@ -51,7 +53,7 @@ class SchemaV8MigrationTests(unittest.TestCase):
         self.assertIsNone(cursor)
         self.assertEqual(self.tokens.resolve(self.active['token'])['id'], self.user)
         with sqlite3.connect(self.fixture.database) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 8)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 9)
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
             self.assertIsNotNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='mcp_tokens_owner_history_index'").fetchone())
 

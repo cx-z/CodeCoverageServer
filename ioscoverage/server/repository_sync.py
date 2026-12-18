@@ -30,6 +30,7 @@ class RepositorySyncService:
         self.gitlab_client = gitlab_client
         self.logger = logger
         self.mark_observer = mark_observer
+        self.finalizer = None
         self.interval_seconds = interval_seconds
         self._condition = threading.Condition()
         self._cancellation = threading.Event()
@@ -152,6 +153,32 @@ class RepositorySyncService:
         """Re-queries registry-bounded MR identity and synchronizes without advancing head."""
 
         cycle = self.coverage_store.get_cycle(cycle_id)
+        if self.finalizer is not None:
+            merge_request = self.gitlab_client.fetch(cycle['mr_url'],allow_closed=True)
+            if merge_request.project != cycle['project'] or str(merge_request.iid)!=str(cycle['mr_iid']):
+                raise RepositorySyncError('repository_sync_mr_mismatch','MR does not match its Cycle')
+            if merge_request.state in ('closed','merged'):
+                # Intake closes as soon as termination is observed, even if version lookup fails.
+                diff={key:getattr(merge_request,key) for key in ('base_sha','start_sha','head_sha')}
+                if self.coverage_store.get_round(cycle_id)['lifecycle']=='active':
+                    self.coverage_store.observe_mr_lifecycle(cycle_id,dict(state=merge_request.state,diff=diff))
+            version=self.gitlab_client.fetch_latest_version(cycle['mr_url'])
+            observation=self.finalizer.observation(merge_request,version)
+            self.coverage_store.observe_mr_lifecycle(cycle_id,observation)
+            if merge_request.state in ('closed','merged'):
+                if required_shas:
+                    # Exact repair must work even before pending-input finalization can run,
+                    # and after the source branch has disappeared.
+                    self._synchronizer.synchronize(merge_request,required_shas=required_shas,fixed_only=True)
+                for owner in self.coverage_store.list_rounds(cycle_id):
+                    if owner['lifecycle']=='finalizing':
+                        self.finalizer.finalize(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
+                return
+            # Previously closed blocked rounds keep their own cutoff and task after reopening.
+            for owner in self.coverage_store.list_rounds(cycle_id):
+                if owner['lifecycle']=='finalizing':
+                    self.finalizer.finalize(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
+            cycle = self.coverage_store.get_cycle(cycle_id)
         if required_shas or self.mark_observer is None:
             merge_request = self._fetch_cycle_mr(cycle)
             self._synchronizer.synchronize(merge_request, required_shas)

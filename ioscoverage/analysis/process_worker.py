@@ -64,7 +64,7 @@ def execute(arguments: argparse.Namespace) -> Mapping[str, object]:
         developer_dir=Path(arguments.developer_dir).resolve(),
         android_attempt_id=os.environ.get(ATTEMPT_ENV),
     )
-    result = CycleAnalysisOrchestrator(configuration).analyze(arguments.cycle_id)
+    result = CycleAnalysisOrchestrator(configuration).analyze(arguments.cycle_id, round_number=(int(os.environ["COVERAGE_ROUND_NUMBER"]) if "COVERAGE_ROUND_NUMBER" in os.environ else None))
     return {
         "status": "complete",
         "result": {

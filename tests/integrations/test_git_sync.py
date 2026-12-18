@@ -90,6 +90,15 @@ class GitRepositorySynchronizationTests(unittest.TestCase):
 
         self.temporary.cleanup()
 
+    def test_closed_mr_fixed_only_retains_head_after_source_branch_deletion(self):
+        workspace=self.workspace
+        # Keep the source commit reachable at origin without retaining its branch.
+        workspace.git(workspace.developer,'push','-q','origin',workspace.head+':refs/ioscoverage-test/final')
+        workspace.git(workspace.developer,'push','-q','origin','--delete','feature/test')
+        self.synchronizer.synchronize(replace(workspace.mr,state='merged'),fixed_only=True)
+        self.assertTrue(workspace.has_commit(workspace.head))
+        self.assertEqual(workspace.git(workspace.server,'rev-parse','refs/ioscoverage/commits/'+workspace.head),workspace.head)
+
     def test_fetches_pushed_source_and_preserves_dirty_worktree_and_normal_refs(self):
         """Fills missing objects without changing HEAD, index, local branches or origin refs."""
 

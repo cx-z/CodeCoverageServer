@@ -81,13 +81,19 @@ class RunStoreMixin:
                         "run_id is already stored with different metadata or profile content",
                     )
                 self._assert_run_files_exist(cycle_id, run_id)
-                if android:
+                archived=self.archived_receipt("run",existing)
+                if android or archived:
                     base = self._run_directory(cycle_id, run_id)
-                    self._verify_persisted_file(base / payload_name(metadata), replay_size, declared_sha256)
+                    if (base / payload_name(metadata)).exists():
+                        self._verify_persisted_file(base / payload_name(metadata), replay_size, declared_sha256)
                     expected_metadata = metadata_bytes + b"\n"
                     self._verify_persisted_file(base / "metadata.json", len(expected_metadata), hashlib.sha256(expected_metadata).hexdigest())
+                    upload_bytes=(declared_sha256+"\n").encode("ascii")
+                    self._verify_persisted_file(base / "upload.sha256",len(upload_bytes),hashlib.sha256(upload_bytes).hexdigest())
                 return self.get_run(run_id), True
 
+            with self._database() as connection:
+                self._check_round_input(connection, cycle_id, build_id=build_id)
             staging_dir = self._make_staging_directory("run")
             final_dir = self._run_directory(cycle_id, run_id)
             try:
@@ -128,6 +134,10 @@ class RunStoreMixin:
         if row is None:
             raise CoverageStoreError("run_not_found", "run_id is not stored")
         result = dict(row)
+        owner=self.get_round(result['cycle_id'],result['round_number'])
+        result['round_lifecycle']=owner['lifecycle']
+        result['retirement_state']=self.retirement_status(row)
+        result['analysis_available']=owner['lifecycle']!='archived'
         result["metadata"] = json.loads(str(result.pop("metadata_json")))
         result["analyzable"] = bool(result["analyzable"])
         return result
@@ -148,13 +158,14 @@ class RunStoreMixin:
         error_message = None if build_registered else "build_not_registered"
         with self._database() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            round_state = self._check_round_input(connection,normalized['cycle_id'],build_id=normalized['build_id'])
             connection.execute(
                 """
                 INSERT INTO runs (
                     id, cycle_id, build_id, schema_version, device_id, process_id,
                     launch_id, captured_at, received_at, metadata_sha256, metadata_json,
-                    payload_sha256, payload_size, state, analyzable, error_message
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    payload_sha256, payload_size, state, analyzable, error_message, round_number
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     normalized["run_id"],
@@ -173,12 +184,13 @@ class RunStoreMixin:
                     state,
                     analyzable,
                     error_message,
+                    round_state["round_number"],
                 ),
             )
             if analyzable:
                 AnalysisStateStore.request_in_transaction(
                     connection, normalized["cycle_id"], "run_uploaded",
-                    normalized["run_id"], self._utc_now(),
+                    normalized["run_id"], self._utc_now(), **({"task_id":round_state["task_id"]} if round_state["round_number"]>1 else {}),
                 )
     def _validate_run_metadata(self, metadata: Mapping[str, object]) -> Dict[str, object]:
         """Validates required Run identity while retaining allowed diagnostic metadata."""
@@ -229,6 +241,8 @@ class RunStoreMixin:
         row = self._find_run(run_id)
         payload_path = base / payload_name(json.loads(str(row["metadata_json"])))
         if metadata_path.is_file() and upload_path.is_file() and not payload_path.is_file():
+            if row is not None and self.retired_path(row,payload_path.relative_to(self.data_dir.parent).as_posix()):
+                return
             row = self._find_run(run_id)
             evidence_store = getattr(self, "retained_evidence_store", None)
             if row is not None and evidence_store is not None and evidence_store.run_is_retained(

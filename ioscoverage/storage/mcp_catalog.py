@@ -20,8 +20,8 @@ class MCPCatalogMixin:
             where.append('(c.updated_at,c.id)<(?,?)'); args.extend(position)
         with self._database() as db:
             rows=db.execute('SELECT c.*, '
-                '(SELECT COUNT(*) FROM builds b WHERE b.cycle_id=c.id) AS build_count, '
-                '(SELECT COUNT(*) FROM runs r WHERE r.cycle_id=c.id) AS run_count '
+                '(SELECT COUNT(*) FROM builds b WHERE b.cycle_id=c.id AND b.round_number=c.current_round) AS build_count, '
+                '(SELECT COUNT(*) FROM runs r WHERE r.cycle_id=c.id AND r.round_number=c.current_round) AS run_count '
                 'FROM coverage_cycles c '+('WHERE '+' AND '.join(where) if where else '')+
                 ' ORDER BY c.updated_at DESC,c.id DESC LIMIT ?',(*args,limit+1)).fetchall()
         return [dict(row) for row in rows]
@@ -56,6 +56,6 @@ class MCPCatalogMixin:
     def mcp_matching_build(self, cycle_id, head_sha):
         """Checks ready package identity against the live MR head without advancing Cycle head."""
         with self._database() as db:
-            row=db.execute("SELECT id FROM builds WHERE cycle_id=? AND git_sha=? AND artifact_state='ready' "
+            row=db.execute("SELECT id FROM builds WHERE cycle_id=? AND git_sha=? AND round_number=(SELECT current_round FROM coverage_cycles WHERE id=builds.cycle_id) AND artifact_state='ready' "
                            'ORDER BY created_at DESC,id DESC LIMIT 1',(cycle_id,head_sha)).fetchone()
         return row['id'] if row else None

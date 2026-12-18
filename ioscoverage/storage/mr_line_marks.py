@@ -7,11 +7,27 @@ from ioscoverage.storage.database import DatabaseMixin
 from ioscoverage.storage.reports import CoverageReportError
 
 
+def scoped_round(method):
+    """Resolve round ownership per invocation, never retain mutable request context."""
+    from functools import wraps
+    @wraps(method)
+    def call(self, cycle_id, *args, **kwargs):
+        with self._database() as connection:
+            if self.task_id is None:
+                row = connection.execute('SELECT r.task_id FROM cycle_rounds r JOIN coverage_cycles c ON c.id=r.cycle_id WHERE c.id=? AND r.round_number=c.current_round',(cycle_id,)).fetchone()
+                task_id = row[0] if row else cycle_id
+            else:
+                task_id = self.task_id
+        return method(self,task_id,*args,**kwargs)
+    return call
+
+
 class MRLineMarkStore(DatabaseMixin):
     """Commits annotation mutations and Git-verified transitions by revision."""
 
-    def __init__(self, database_path):
+    def __init__(self, database_path, task_id=None):
         self.database_path = database_path
+        self.task_id = task_id
 
     @staticmethod
     def version_key(page_version):
@@ -19,6 +35,7 @@ class MRLineMarkStore(DatabaseMixin):
 
         return page_version.zfill(19)
 
+    @scoped_round
     def snapshot(self, cycle_id, *, include_history=True):
         """Reads marks, watermark and unreconciled observations from one SQLite snapshot."""
 
@@ -40,12 +57,14 @@ class MRLineMarkStore(DatabaseMixin):
                    WHERE observed.cycle_id = ?""", (cycle_id,))) if observations else frozenset()
             return dict(state), marks, observations, submissions
 
+    @scoped_round
     def tracks_marks(self, cycle_id):
         """Checks whether the Cycle has a durable observation watermark."""
 
         with self._database() as connection:
-            return self._state(connection, cycle_id) is not None
+            return self._state(connection, cycle_id) is not None and not self._archived(connection,cycle_id)
 
+    @scoped_round
     def pending_heads(self, cycle_id, limit, *, after="", through=None):
         """Pages distinct heads by first observation within one recovery round."""
 
@@ -62,15 +81,20 @@ class MRLineMarkStore(DatabaseMixin):
                    ORDER BY first_version LIMIT ?""", (cycle_id, after, through, limit)))
             return through, heads
 
+    @scoped_round
     def observe(self, cycle_id, page_version, head_sha):
         """Persists a newer verified GitLab version before attempting fixed-object reads."""
 
         version = self.version_key(page_version)
         with self._database() as connection:
+            if self._archived(connection,cycle_id):
+                return False
             state = self._state(connection, cycle_id)
             if state is not None and state["version"] >= version:
                 return False
             connection.execute("BEGIN IMMEDIATE")
+            if self._archived(connection,cycle_id):
+                return False
             state = self._state(connection, cycle_id)
             if state is not None and state["version"] >= version:
                 return False
@@ -86,11 +110,14 @@ class MRLineMarkStore(DatabaseMixin):
                    )""", (cycle_id, version, head_sha, cycle_id))
             return True
 
+    @scoped_round
     def advance(self, cycle_id, revision, transitions):
         """Applies only transitions computed from the still-current durable snapshot."""
 
         with self._database() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if self._archived(connection,cycle_id):
+                return False
             if self._state(connection, cycle_id)["revision"] != revision:
                 return False
             for mark_id, version, head_sha, location, status in transitions:
@@ -106,6 +133,7 @@ class MRLineMarkStore(DatabaseMixin):
             self._changed(connection, cycle_id)
             return True
 
+    @scoped_round
     def write(self, cycle_id, version, revision, generation, actor, path, line,
               head_sha, presentation_id, evidence_id, annotation_id, check_evidence):
         """Commits the validated row action against the current Cycle and evidence generation."""
@@ -113,6 +141,9 @@ class MRLineMarkStore(DatabaseMixin):
         with self._database() as connection:
             # Both independent publishers take this writer lock at their visibility boundary.
             connection.execute("BEGIN IMMEDIATE")
+            lifecycle = connection.execute('SELECT lifecycle FROM cycle_rounds WHERE task_id=?',(cycle_id,)).fetchone()
+            if lifecycle is None or lifecycle[0] != 'active':
+                raise CoverageReportError('cycle_round_ended','This testing round is read-only')
             state = self._state(connection, cycle_id)
             success = connection.execute(
                 "SELECT latest_success_generation FROM cycle_analysis_states WHERE cycle_id = ?",
@@ -159,6 +190,11 @@ class MRLineMarkStore(DatabaseMixin):
             self._changed(connection, cycle_id)
             check_evidence()
             return result
+
+    @staticmethod
+    def _archived(connection,task_id):
+        row=connection.execute('SELECT lifecycle FROM cycle_rounds WHERE task_id=?',(task_id,)).fetchone()
+        return row is not None and row[0]=='archived'
 
     @staticmethod
     def _state(connection, cycle_id):

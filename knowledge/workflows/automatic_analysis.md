@@ -28,3 +28,12 @@ group is absent and archiving its owned Android diagnostic workspace. Startup
 relocates managed remnants only after acquiring the runtime lease. This
 changes the lifetime of unpublished attachments and leaves published recovery
 paths tied to the existing completions.
+
+## Testing rounds
+
+The scheduler queues durable round task IDs and passes the actual Cycle and
+explicit round to orchestration, including through the production process
+boundary. Snapshots filter Build/Run ownership before platform dispatch. Current
+round report state starts empty on reopening, while old cutoff tasks can drain
+or be explicitly repaired. Archived rounds cannot be claimed/retried. Ordinary
+input notification also wakes accepted older-round pending promotions.

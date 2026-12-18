@@ -21,7 +21,11 @@ from ioscoverage.storage.validation import ValidationMixin
 from ioscoverage.storage.retained_evidence import RetainedBuildEvidenceStore
 
 
+from ioscoverage.storage.cycle_rounds import CycleRoundMixin
+
+
 class CoverageStore(
+    CycleRoundMixin,
     CycleStoreMixin,
     MCPCatalogMixin,
     BuildStoreMixin,

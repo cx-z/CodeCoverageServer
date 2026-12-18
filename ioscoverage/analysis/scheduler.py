@@ -80,10 +80,11 @@ class AnalysisScheduler:
                     "analysis_scheduler_stopping", "analysis scheduler is stopping"
                 )
         state = self.state_store.request_analysis(cycle_id, trigger, latest_run_id)
+        current_task = self.state_store._task_key(cycle_id)
         with self._condition:
             if self._stopping:
                 return state
-            self._enqueue_locked(cycle_id)
+            self._enqueue_locked(current_task)
             self._condition.notify()
         return state
 
@@ -91,9 +92,16 @@ class AnalysisScheduler:
         """Wakes existing durable input-triggered work without requesting another generation."""
 
         state = self.state_store.get_state(cycle_id)
+        current_task = self.state_store._task_key(cycle_id)
+        tasks = [task for task in self.state_store.queued_cycles()
+                 if self.state_store.task_round(task)['cycle_id']==cycle_id]
         with self._condition:
+            if not self._stopping:
+                for task in tasks:
+                    self._enqueue_locked(task)
+                self._condition.notify_all()
             if not self._stopping and state["status"] in ("queued", "running"):
-                self._enqueue_locked(cycle_id)
+                self._enqueue_locked(current_task)
                 self._condition.notify()
         return state
 
@@ -185,13 +193,18 @@ class AnalysisScheduler:
                 self._queued.discard(cycle_id)
                 self._running_cycle = cycle_id
             try:
-                generation = self.state_store.claim(cycle_id)
+                task_state = self.state_store.for_task(cycle_id)
+                owner = task_state.task_round(cycle_id)
+                generation = task_state.claim(cycle_id)
                 if generation is None:
                     continue
                 try:
                     orchestrator = self.orchestrator_factory()
-                    result = orchestrator.analyze(cycle_id)
-                    state = self.state_store.complete_success(
+                    if owner['round_number'] == 1 and owner['lifecycle']=='active':
+                        result = orchestrator.analyze(owner['cycle_id'])
+                    else:
+                        result = orchestrator.analyze(owner['cycle_id'],round_number=owner['round_number'])
+                    state = task_state.complete_success(
                         cycle_id, generation, self._result_document(result)
                     )
                 except CycleAnalysisOrchestrationError as error:
@@ -205,7 +218,7 @@ class AnalysisScheduler:
                         # Failure persistence may commit and then raise while reading its
                         # result, so it cannot be the operation that guards cleanup safety.
                         self._wait_for_safe_execution_boundary()
-                    state = self.state_store.complete_failure(
+                    state = task_state.complete_failure(
                         cycle_id,
                         generation,
                         error.stage,
@@ -213,7 +226,7 @@ class AnalysisScheduler:
                         error.message,
                     )
                 except Exception:
-                    state = self.state_store.complete_failure(
+                    state = task_state.complete_failure(
                         cycle_id,
                         generation,
                         "orchestration",

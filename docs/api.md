@@ -770,3 +770,18 @@ same bounds; the cursor cannot switch owner scope or user. Records include the
 owner username. Revoked/expired history remains stored. MCP and management JSON
 reject nesting beyond 64 containers, exponent overflow and invalid Unicode.
 Unsupported `/mcp` methods such as PATCH return 405 without protocol execution.
+
+## Ended MR rounds and final archives
+
+See [the lifecycle contract](mr_final_archive.md) for v9 migration, read-only
+`mr-presentation?round_number=N`, HTTP 410 `report_retired`, exact archived
+receipt replay, and offline-only retirement. Build registration optionally accepts
+`round_confirmation` as a separate multipart text field; reopened rounds require
+the current confirmation from Cycle GET and a new Build. New ended-round inputs
+return HTTP 409 `cycle_round_ended`; stale confirmation and unknown/old Build Runs
+return `round_confirmation_required` / `round_build_required`. A Build ID reserved
+by accepted Runs in another round returns HTTP 409 `build_round_conflict`; only
+an exact administrator-authorized pending repair selects its original owner. Successful exact
+archived replays add `round_lifecycle: archived`, `analysis_available: false`;
+original strict receipt fields retain their meanings. Build/Run GET includes
+round ownership, lifecycle, analysis availability and retirement progress.

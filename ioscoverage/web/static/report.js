@@ -1,4 +1,5 @@
     const cycleId = __CYCLE_ID_JSON__;
+    const requestedRound = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("round_number");
     let report = null;
     let selectedFileId = null;
     let selectedFile = null;
@@ -24,7 +25,12 @@
       const diffOnly = report && report.status === 'diff_only';
       document.getElementById('status-text').textContent = status === 'idle' && diffOnly
         ? 'Diff Only' : ({idle:'Idle',queued:'Queued',running:'Analyzing',succeeded:'Completed',failed:'Failed',
-          waiting_build:'Waiting for Build',waiting_runs:'Waiting for Test Data'})[status] || status;
+          waiting_build:'Waiting for Build',waiting_runs:'Waiting for Test Data',archived:'Archived'})[status] || status;
+      if (status === 'archived') {
+        document.getElementById('analysis-note').textContent = 'Read-only final MR result';
+        document.getElementById('analysis-times').textContent = '';
+        return;
+      }
       const waiting = ({waiting_build:'Waiting for a Build matching the current commit',
         waiting_runs:'Waiting for test data from the current Build'})[status];
       document.getElementById('analysis-note').textContent = waiting
@@ -47,7 +53,7 @@
       // Formal report availability is independent of live GitLab/MR verification.
       let reason;
       try {
-        const next = await api(`/api/v1/cycles/${cycleId}/mr-presentation`);
+        const next = await api(`/api/v1/cycles/${cycleId}/mr-presentation${requestedRound ? "?round_number=" + encodeURIComponent(requestedRound) : ""}`);
         if (next.can_annotate && next.projection) return next;
         reason = ({page_version_unverified:'MR is updating; the latest diff is not yet verified',
           mr_not_open:'MR is closed or merged',
@@ -56,6 +62,7 @@
           analysis_failed:'Background analysis failed'})[next.status] || 'Latest MR coverage view is temporarily unavailable';
       } catch (error) {
         if (error.status === 401 || error.status === 403) throw error;
+        if (error.code === 'mr_archive_invalid' || error.code === 'report_retired') throw error;
         reason = 'Latest MR is temporarily unavailable';
       }
       const build = await api(`/api/v1/cycles/${cycleId}/report`);
@@ -79,7 +86,15 @@
         report = next;
         document.getElementById('content').hidden = false;
         document.getElementById('page-error').hidden = true;
-        document.getElementById('report-notice').textContent = next.notice || '';
+        document.getElementById('report-notice').textContent = next.lifecycle === 'archived'
+          ? `${next.notice} Archived ${new Date(next.archived_at).toLocaleString('en-US')}` : next.notice || '';
+        for (const archive of next.archives || []) {
+          if (archive.archive_id === next.archive_id) continue;
+          const link = document.createElement('a');
+          link.href = archive.web_url;
+          link.textContent = ` Round ${archive.round_number} archive`;
+          document.getElementById('report-notice').append(link);
+        }
         renderBuildMetadata();
         if (changed) {
           detailRequest++; selectedFileId = null; selectedFile = null;
@@ -87,7 +102,8 @@
           renderReport(); renderDetail();
         } else if (permissionsChanged) renderDetail();
         setStatus(report.analysis || {status:'succeeded'});
-        if (administrator) await refreshAdminState();
+        document.getElementById('retry-analysis').hidden = !administrator || report.lifecycle === 'archived';
+        if (administrator && report.lifecycle !== 'archived') await refreshAdminState();
         return report;
       } catch (error) {
         detailRequest++;
@@ -95,7 +111,8 @@
         const panel = document.getElementById('page-error'); panel.textContent = error.message; panel.hidden = false;
         return null;
       } finally {
-        clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 2000);
+        clearTimeout(refreshTimer);
+        refreshTimer = report?.lifecycle === 'archived' ? setTimeout(refresh, 60000) : setTimeout(refresh, 2000);
       }
     }
     async function refreshAdminState() {
@@ -116,7 +133,8 @@
       document.getElementById('not-measurable').textContent = summary.not_measurable;
       document.getElementById('unknown').textContent = summary.unknown;
       document.getElementById('percent').textContent = summary.changed_line_coverage_percent == null ? '—' : `${summary.changed_line_coverage_percent.toFixed(2)}%`;
-      document.getElementById('diff-title').textContent = report.mr ? 'Latest MR Changed Files and New Lines' : 'Build Changed Files and New Lines';
+      document.getElementById('diff-title').textContent = report.lifecycle === 'archived'
+        ? 'Final MR Changed Files and New Lines' : report.mr ? 'Latest MR Changed Files and New Lines' : 'Build Changed Files and New Lines';
       document.getElementById('report-meta').textContent = report.mr
         ? `MR !${report.mr.iid} · Commit ${report.mr.diff.head_sha.slice(0, 8)} · ${report.projection.files.length} changed files${report.report ? ' · Coverage = Covered / (Covered + Uncovered)' : ''}`
         : `${report.projection.files.length} changed files`;
@@ -125,6 +143,19 @@
     function renderBuildMetadata() {
       // Package availability can change while the immutable diff snapshot stays the same.
       const build = report.report;
+      if (report.lifecycle === 'archived') {
+        const origin = report.analysis_origin;
+        const android = report.platform === 'android' || origin?.coverage_engine === 'jacoco';
+        document.querySelector('h1').textContent = android ? 'Android Final MR Coverage' : 'iOS Final MR Coverage';
+        document.title = android ? 'Android MR Archive' : 'iOS MR Archive';
+        document.getElementById('build-report-meta').textContent = origin
+          ? `Final MR archive · Round ${report.round_number} · Source Build ${origin.current_build_id} · Original formal report retired`
+          : `Final MR archive · Round ${report.round_number} · No successful coverage report was produced`;
+        const evidenceTime = report.projection.updated_at;
+        document.getElementById('updated-at').textContent = evidenceTime
+          ? `Coverage evidence updated ${new Date(evidenceTime).toLocaleString('en-US')}` : 'No coverage evidence yet';
+        return;
+      }
       if (!build) {
         document.getElementById('build-report-meta').textContent = report.build_count === 0
           ? 'No Build package or formal Build report yet' : 'No successful formal Build report yet';

@@ -101,8 +101,8 @@ class CycleStoreMixin:
             rows = connection.execute(
                 """
                 SELECT c.*,
-                       (SELECT COUNT(*) FROM builds b WHERE b.cycle_id = c.id) AS build_count,
-                       (SELECT COUNT(*) FROM runs r WHERE r.cycle_id = c.id) AS run_count
+                       (SELECT COUNT(*) FROM builds b WHERE b.cycle_id = c.id AND b.round_number = c.current_round) AS build_count,
+                       (SELECT COUNT(*) FROM runs r WHERE r.cycle_id = c.id AND r.round_number = c.current_round) AS run_count
                 FROM coverage_cycles c
                 JOIN cycle_submitters s ON s.cycle_id = c.id
                 WHERE s.user_id = ?
@@ -252,8 +252,8 @@ class CycleStoreMixin:
             row = connection.execute(
                 """
                 SELECT c.*,
-                       (SELECT COUNT(*) FROM builds b WHERE b.cycle_id = c.id) AS build_count,
-                       (SELECT COUNT(*) FROM runs r WHERE r.cycle_id = c.id) AS run_count
+                       (SELECT COUNT(*) FROM builds b WHERE b.cycle_id = c.id AND b.round_number = c.current_round) AS build_count,
+                       (SELECT COUNT(*) FROM runs r WHERE r.cycle_id = c.id AND r.round_number = c.current_round) AS run_count
                 FROM coverage_cycles c WHERE c.id = ?
                 """,
                 (cycle_id,),
@@ -266,6 +266,7 @@ class CycleStoreMixin:
 
         cycle_id = self._require_uuid_value(cycle_id, "cycle_id")
         with self._database() as connection:
+            has_rounds=connection.execute("SELECT 1 FROM sqlite_master WHERE name='cycle_rounds'").fetchone() is not None
             row = connection.execute(
                 """
                 SELECT b.id, EXISTS (
@@ -275,11 +276,11 @@ class CycleStoreMixin:
                 ) AS has_runs
                 FROM coverage_cycles c LEFT JOIN builds b ON b.id = (
                     SELECT candidate.id FROM builds candidate
-                    WHERE candidate.cycle_id = c.id AND candidate.git_sha = c.head_sha
+                    WHERE candidate.cycle_id = c.id AND candidate.round_number=c.current_round AND candidate.git_sha = c.head_sha
                     AND candidate.artifact_state = 'ready'
                     ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
                 ) WHERE c.id = ?
-                """, (cycle_id,),
+                """.replace("AND candidate.round_number=c.current_round", "AND candidate.round_number=c.current_round" if has_rounds else ""), (cycle_id,),
             ).fetchone()
         if row is None:
             raise CoverageStoreError("cycle_not_found", "cycle_id is not registered")
@@ -294,8 +295,8 @@ class CycleStoreMixin:
             rows = connection.execute(
                 """
                 SELECT c.*,
-                       (SELECT COUNT(*) FROM builds b WHERE b.cycle_id = c.id) AS build_count,
-                       (SELECT COUNT(*) FROM runs r WHERE r.cycle_id = c.id) AS run_count
+                       (SELECT COUNT(*) FROM builds b WHERE b.cycle_id = c.id AND b.round_number = c.current_round) AS build_count,
+                       (SELECT COUNT(*) FROM runs r WHERE r.cycle_id = c.id AND r.round_number = c.current_round) AS run_count
                 FROM coverage_cycles c ORDER BY c.updated_at DESC, c.id DESC
                 """
             ).fetchall()
@@ -319,6 +320,20 @@ class CycleStoreMixin:
         """Adds trusted registry display fields to one database Cycle projection."""
 
         item = dict(row)
+        context = getattr(self,'round_context',None)
+        round_state = self.get_round(item['id'],context[1] if context and context[0]==item['id'] else item['current_round'])
+        item['round_number'] = round_state['round_number']
+        item['round_confirmation'] = round_state['confirmation']
+        item['lifecycle'] = round_state['lifecycle']
+        item['archive_id'] = round_state['archive_id']
+        item['archives'] = self.archive_history(item['id'])
+        item['blocked_reason'] = round_state['blocked_reason']
+        context = getattr(self,'round_context',None)
+        if context is not None and context[0] == item['id']:
+            item['head_sha'] = round_state['head_sha']
+            with self._database() as connection:
+                item['build_count'] = connection.execute('SELECT COUNT(*) FROM builds WHERE cycle_id=? AND round_number=?',context).fetchone()[0]
+                item['run_count'] = connection.execute('SELECT COUNT(*) FROM runs WHERE cycle_id=? AND round_number=?',context).fetchone()[0]
         definition = self.project_definition(item["project"])
         item["project_display_name"] = definition.display_name
         item["gitlab_host"] = definition.gitlab.host
@@ -332,6 +347,11 @@ class CycleStoreMixin:
         self._require_schema_version(payload)
         head_sha = self._require_git_sha(payload, "head_sha")
         with self._mutation_lock, self._database() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            state = connection.execute('SELECT lifecycle FROM cycle_rounds WHERE cycle_id=? AND round_number=(SELECT current_round FROM coverage_cycles WHERE id=?)',(cycle_id,cycle_id)).fetchone()
+            if state is not None and state[0] != 'active':
+                raise CoverageStoreError('cycle_round_ended','This testing round has ended')
+            connection.execute('UPDATE cycle_rounds SET head_sha=?,revision=revision+1 WHERE cycle_id=? AND round_number=(SELECT current_round FROM coverage_cycles WHERE id=?)',(head_sha,cycle_id,cycle_id))
             cursor = connection.execute(
                 "UPDATE coverage_cycles SET head_sha = ?, updated_at = ? WHERE id = ?",
                 (head_sha, self._utc_now(), cycle_id),

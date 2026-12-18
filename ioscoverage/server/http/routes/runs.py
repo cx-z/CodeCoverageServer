@@ -88,6 +88,7 @@ class RunRoutesMixin:
                 **({"profile_format": profile_format(run["metadata"]), "metadata_sha256": run["metadata_sha256"]}
                    if profile_format(run["metadata"]) in ("indexed", "jacoco_exec") else {}),
                 "status": "accepted",
+                **({"round_lifecycle": "archived", "analysis_available": False} if run.get('round_lifecycle')=='archived' else {}),
                 "run_id": run["id"],
                 "cycle_id": run["cycle_id"],
                 "build_id": run["build_id"],

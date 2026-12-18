@@ -40,6 +40,7 @@ class MultipartMixin:
         optional_file_fields: Optional[set] = None,
         body_stream=None,
         body_length: Optional[int] = None,
+        optional_text_fields: Optional[set] = None,
     ) -> Tuple[Dict[str, str], Dict[str, cgi.FieldStorage]]:
         """Parses a bounded original or already decoded body with exact multipart fields."""
 
@@ -85,7 +86,8 @@ class MultipartMixin:
                 file_fields[name] = part
         allowed_file_fields = expected_file_fields | (optional_file_fields or set())
         if (
-            set(text_fields) != expected_text_fields
+            not expected_text_fields.issubset(text_fields)
+            or not set(text_fields).issubset(expected_text_fields | (optional_text_fields or set()))
             or not expected_file_fields.issubset(set(file_fields))
             or not set(file_fields).issubset(allowed_file_fields)
         ):

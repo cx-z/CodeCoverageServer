@@ -24,8 +24,11 @@ class SecureDeletionError(RuntimeError):
 class SecureRuntimeDeletion:
     """Atomically isolates candidates before validating and removing their exact bytes."""
 
-    def __init__(self, runtime_root: Path):
+    def __init__(self, runtime_root: Path, operation_observer=None):
         self.runtime_root = Path(runtime_root)
+        self.operation_observer = operation_observer
+        self._operation_path = None
+        self._operation_quarantine = None
         self._root_descriptor: Optional[int] = None
         self._quarantine_parent_descriptor: Optional[int] = None
         self._quarantine_descriptor: Optional[int] = None
@@ -111,7 +114,7 @@ class SecureRuntimeDeletion:
             os.close(parent)
 
     def delete_file(
-        self, relative_path: Path, expected_size: int, expected_sha256: str
+        self, relative_path: Path, expected_size: int, expected_sha256: str, *, retained_trees=()
     ) -> None:
         """Moves one name into private quarantine, then verifies and deletes that object."""
 
@@ -120,9 +123,13 @@ class SecureRuntimeDeletion:
         self._verify_file_entry(
             quarantine, quarantined_name, expected_size, expected_sha256
         )
+        for dependency in retained_trees:
+            self.verify_tree(*dependency)
+        self._observe_operation('validated')
         try:
             os.unlink(quarantined_name, dir_fd=quarantine)
             os.fsync(quarantine)
+            self._observe_operation("deleted")
         except OSError as error:
             raise SecureDeletionError(
                 "cleanup_delete_failed", "cleanup file could not be removed safely"
@@ -147,7 +154,9 @@ class SecureRuntimeDeletion:
         for dependency in retained_trees:
             self.verify_tree(*dependency)
         self._verify_tree_entry(quarantine, quarantined_name, expected_entries)
+        self._observe_operation("validated")
         self._delete_directory(quarantine, quarantined_name)
+        self._observe_operation("deleted")
 
     def _move_to_quarantine(self, relative_path: Path) -> str:
         """Atomically detaches the final entry from its public runtime location."""
@@ -155,7 +164,10 @@ class SecureRuntimeDeletion:
         source_parent, source_name = self._open_parent(relative_path)
         quarantine = self._require_quarantine_descriptor()
         quarantined_name = "candidate-" + uuid.uuid4().hex
+        self._operation_path = Path(relative_path).as_posix()
+        self._operation_quarantine = 'analysis/'+self._quarantine_name+'/'+quarantined_name
         try:
+            self._observe_operation('isolating')
             os.rename(
                 source_name,
                 quarantined_name,
@@ -164,6 +176,7 @@ class SecureRuntimeDeletion:
             )
             os.fsync(source_parent)
             os.fsync(quarantine)
+            self._observe_operation("isolated")
         except OSError as error:
             raise SecureDeletionError(
                 "cleanup_path_changed", "cleanup candidate could not be isolated safely"
@@ -171,6 +184,11 @@ class SecureRuntimeDeletion:
         finally:
             os.close(source_parent)
         return quarantined_name
+
+    def _observe_operation(self,stage):
+        """Optional durable journal; failures preserve the isolated candidate."""
+        if self.operation_observer is not None:
+            self.operation_observer(stage,self._operation_path,self._operation_quarantine)
 
     def _open_parent(self, relative_path: Path) -> Tuple[int, str]:
         """Opens every ancestor with O_NOFOLLOW starting from the fixed root descriptor."""

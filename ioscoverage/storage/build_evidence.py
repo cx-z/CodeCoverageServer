@@ -36,7 +36,7 @@ class BuildEvidenceStore:
             raise ValueError("invalid independent evidence identity")
         return value
 
-    def references(self, cycle_id):
+    def references(self, cycle_id, build_ids=None):
         """Reads bounded atomic reference documents, retaining local invalidity markers."""
 
         cycle_id = self._uuid(cycle_id)
@@ -47,6 +47,8 @@ class BuildEvidenceStore:
             return []
         references = []
         for path in sorted(directory.glob("*.json")):
+            if build_ids is not None and path.stem not in build_ids:
+                continue
             build_id = self._uuid(path.stem)
             invalid = {"cycle_id": cycle_id, "build_id": build_id, "error": "evidence_unavailable"}
             try:

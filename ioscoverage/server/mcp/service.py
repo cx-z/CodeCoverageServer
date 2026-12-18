@@ -122,6 +122,12 @@ class CoverageMcpService:
         cycle=self.store.find_cycle_by_merge_request(normalized.project.project,normalized.iid)
         if cycle:
             self.cycle(cycle['id'])
+            owner=self.store.get_round(cycle['id'])
+            if owner['lifecycle']=='archived':
+                view=self.resolver.resolve_cycle_presentation(cycle['id'])
+                observation=__import__('json').loads(owner['observed_json'])
+                return dict(status='archived',cycle={'id':cycle['id']},mr={**view['mr'],'project':cycle['project'],'state':observation['state']},
+                    page_version=view['page_version'],next_action='Read get_coverage_summary; formal Build details have retired')
         try:
             mr=client.fetch(mr_url)  # Submission semantics intentionally distinguish closed MRs.
             version=client.fetch_latest_version(mr_url)
@@ -140,10 +146,12 @@ class CoverageMcpService:
             next_action='Submit this MR through the Web Cycle workbench' if cycle is None else
                         'Read get_coverage_summary' if status=='ready' else 'Wait for GitLab diff refs')
 
-    def get_analysis_status(self, cycle_id):
+    def get_analysis_status(self, cycle_id, round_number=None):
         """Separates durable attempt status, live input waits, and retained formal success."""
         from ioscoverage.server.analysis_display import analysis_display_status
-        state=self.config.analysis_state_store.get_state(cycle_id)
+        owner=self.store.get_round(cycle_id,round_number)
+        state_store=self.config.analysis_state_store.for_task(owner['task_id']) if round_number is not None else self.config.analysis_state_store
+        state=state_store.get_state(cycle_id)
         fields=('status','requested_generation','completed_generation','running_generation','requested_at','started_at',
                 'completed_at','attempt_count','latest_success_generation','latest_success_current_build_id',
                 'error_code','error_stage')
@@ -152,11 +160,15 @@ class CoverageMcpService:
         readiness=self.store.get_current_build_readiness(cycle_id)
         if state['status']=='idle' and readiness:
             display=readiness
+        if owner['lifecycle']=='archived':
+            display='archived'
+            readiness=None
         data.update(display_status=display,input_readiness=readiness,
                     retained_success=state.get('latest_success_generation') is not None,
                     next_action={'waiting_build':'Register a Build matching the current Cycle head',
                                  'waiting_runs':'Upload test data for the current Build',
                                  'queued':'Wait for analysis','running':'Wait for analysis',
+                                 'archived':'Read the final MR archive; old Build analysis and formal report have retired',
                                  'failed':'Inspect error_code/error_stage; an administrator may retry through Web/HTTP'}.get(display,'Read coverage summary'))
         return data
 
@@ -164,26 +176,29 @@ class CoverageMcpService:
         """Resolves live identity before a paged read, preventing stale views from mixing."""
         if self.resolver is None:
             raise CoverageStoreError('upstream_unavailable','MR service is unavailable')
-        view=self.resolver.resolve_cycle_presentation(cycle_id)
+        owner=None
+        if presentation_id is not None:
+            owner=next((r for r in self.store.list_rounds(cycle_id) if r['archive_id']==presentation_id),None)
+        view=self.resolver.resolve_cycle_presentation(cycle_id,**({'round_number':owner['round_number']} if owner else {}))
         if presentation_id is not None and (view.get('presentation_id')!=presentation_id or
                 page_version is not None and view.get('page_version')!=page_version):
             raise CoverageReportError('presentation_expired','Refresh presentation identity')
         return view
 
-    def get_coverage_summary(self, cycle_id):
+    def get_coverage_summary(self, cycle_id, round_number=None):
         """Returns separately labelled current MR and immutable formal Build quantities."""
         from ioscoverage.server.mcp.projections import pick, SUMMARY_FIELDS
         cycle=self.cycle(cycle_id)
         definition=self.store.project_definition(cycle['project'])
         warnings=[]
         try:
-            view=self._view(cycle_id)
+            view=self._view(cycle_id) if round_number is None else self.resolver.resolve_cycle_presentation(cycle_id,round_number=round_number)
         except GitLabMRClientError:
             view=dict(status='projection_unavailable',projection=None,report=None)
             warnings.append('upstream_unavailable: current MR projection unavailable; formal report is separate')
         projection=view.get('projection')
         formal=view.get('report')
-        if formal is None and self.config.analysis_state_store.get_state(cycle_id).get('latest_success_generation') is not None:
+        if not view.get('report_retired') and formal is None and self.config.analysis_state_store.get_state(cycle_id).get('latest_success_generation') is not None:
             formal=self.config.report_store.get_report(cycle_id)
         current_head=(view.get('mr') or {}).get('diff',{}).get('head_sha') or cycle['head_sha']
         # Matching package at the live MR head is distinct from Cycle scheduler readiness.
@@ -191,14 +206,16 @@ class CoverageMcpService:
         if formal is not None:
             formal={**formal,'summary':pick(formal['summary'],SUMMARY_FIELDS)}
         formal_fields=('generation','updated_at','current_build_id','summary','build_diff','coverage_engine','platform','variant','line_policy')
-        return dict(status=view['status'],platform=definition.platform,coverage_engine=definition.coverage_engine,
+        return dict(round_number=view.get('round_number',cycle.get('round_number',1)),lifecycle=view.get('lifecycle',cycle.get('lifecycle','active')),
+            archive_id=view.get('archive_id'),archived_at=view.get('archived_at'),archives=self.store.archive_history(cycle_id),
+            status=view['status'],platform=definition.platform,coverage_engine=definition.coverage_engine,
             cycle_head_sha=cycle['head_sha'],current_mr_head_sha=current_head,current_head_has_build=matching is not None,
             current_head_build_id=matching,page_version=view.get('page_version'),presentation_id=view.get('presentation_id'),
             mr=view.get('mr'),projection=None if projection is None else dict(source='mr_projection',
                 strict_match=projection.get('strict_match',False),summary=pick(projection['summary'],SUMMARY_FIELDS),
                 updated_at=projection.get('updated_at'),denominator='covered + uncovered; partial and marked are uncovered subsets'),
             formal_report=None if formal is None else dict(source='formal_report',**pick(formal,formal_fields)),
-            analysis=self.get_analysis_status(cycle_id),web_url='/cycles/'+cycle_id,
+            analysis=self.get_analysis_status(cycle_id,round_number),web_url='/cycles/'+cycle_id,
             formal_web_url='/cycles/'+cycle_id,notice=view.get('notice'),warnings=warnings)
 
     def list_coverage_files(self, cycle_id, presentation_id=None, state=None, cursor=None, limit=50):
@@ -264,6 +281,10 @@ class CoverageMcpService:
                 row['analyzable']=bool(row['analyzable']) and not row['has_error'] and row['state']=='uploaded'
                 reason=('waiting_build' if row['state']=='pending_build' else 'run_not_analyzable' if not row['analyzable']
                         else 'different_head_may_supply_historical_evidence' if not row['matches_cycle_head'] else 'eligible')
+            stored=self.store.get_build(row['id']) if row['kind']=='build' else self.store.get_run(row['id'])
+            if stored.get('round_lifecycle')=='archived':
+                reason='archived_round; analysis inputs retired or awaiting offline retirement'
+                row['analyzable']=False
             row.update(reason=reason,formal_current_build=row['build_id']==analysis['latest_success_current_build_id'],
                        report_inclusion='not_certified_by_receipt; read file evidence for completed provenance')
         next_cursor=(encode(self.config.token,bound,[selected[-1][k] for k in ('received_at','kind','id')]) if len(rows)>limit else None)

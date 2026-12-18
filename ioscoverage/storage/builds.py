@@ -28,6 +28,7 @@ class BuildStoreMixin:
         manifest: Mapping[str, object],
         artifacts: Mapping[str, Tuple[str, BinaryIO]],
         max_artifact_bytes: int,
+        round_confirmation=None,
     ) -> Tuple[Dict[str, object], bool]:
         """Validates and atomically persists one exact Build artifact set."""
 
@@ -53,7 +54,9 @@ class BuildStoreMixin:
             existing = self._find_build(build_id)
             if existing is not None:
                 if existing["cycle_id"] == cycle_id and existing["manifest_sha256"] == manifest_sha256:
-                    self._validate_build_git_snapshot(normalized, definition.project)
+                    archived = self.archived_receipt("build", existing)
+                    if not archived:
+                        self._validate_build_git_snapshot(normalized, definition.project)
                     for field_name in artifact_fields:
                         uploaded_filename, stream = artifacts[field_name]
                         descriptor = normalized["artifacts"][field_name]  # type: ignore[index]
@@ -69,18 +72,24 @@ class BuildStoreMixin:
                             max_artifact_bytes,
                         )
                     self._assert_build_files_exist(cycle_id, build_id, artifact_fields)
-                    if android:
+                    if android or archived:
                         base = self._build_directory(cycle_id, build_id)
                         expected_manifest = manifest_bytes + b"\n"
                         self._verify_persisted_file(base / "manifest.json", len(expected_manifest), hashlib.sha256(expected_manifest).hexdigest())
                         for role, descriptor in normalized["artifacts"].items():
-                            self._verify_persisted_file(base / "artifacts" / ARTIFACT_STORAGE_NAMES[role], descriptor["size"], descriptor["sha256"])
+                            path=base / "artifacts" / ARTIFACT_STORAGE_NAMES[role]
+                            if archived and not path.exists():
+                                continue  # The exact missing role was checked against retirement above.
+                            self._verify_persisted_file(path, descriptor["size"], descriptor["sha256"])
                     return self.get_build(build_id), True
                 raise CoverageStoreError(
                     "build_id_conflict",
                     "build_id is already registered with different manifest content",
                 )
 
+            with self._database() as connection:
+                self._check_round_input(connection, cycle_id, build_id=build_id,
+                    confirmation=round_confirmation, manifest_sha=manifest_sha256)
             self._validate_build_git_snapshot(normalized, definition.project)
             staging_dir = self._make_staging_directory("build")
             final_dir = self._build_directory(cycle_id, build_id)
@@ -121,7 +130,7 @@ class BuildStoreMixin:
                 self._fsync_directory(artifact_dir)
                 recovered = self._publish_input(staging_dir, final_dir)
                 try:
-                    self._insert_build(normalized, manifest_sha256, manifest_bytes.decode("utf-8"))
+                    self._insert_build(normalized, manifest_sha256, manifest_bytes.decode("utf-8"), round_confirmation)
                 except Exception:
                     if not recovered:
                         shutil.rmtree(str(final_dir), ignore_errors=True)
@@ -138,6 +147,10 @@ class BuildStoreMixin:
         if row is None:
             raise CoverageStoreError("build_not_found", "build_id is not registered")
         result = dict(row)
+        owner=self.get_round(result['cycle_id'],result['round_number'])
+        result['round_lifecycle']=owner['lifecycle']
+        result['retirement_state']=self.retirement_status(row)
+        result['analysis_available']=owner['lifecycle']!='archived'
         manifest = json.loads(str(result.pop("manifest_json")))
         result["manifest"] = manifest
         if result.get("platform") == "android":
@@ -168,24 +181,31 @@ class BuildStoreMixin:
         result["pending_runs_promoted"] = int(result.get("pending_runs_promoted", 0))
         return result
     def _insert_build(
-        self, normalized: Mapping[str, object], manifest_sha256: str, manifest_json: str
+        self, normalized: Mapping[str, object], manifest_sha256: str, manifest_json: str, round_confirmation=None
     ) -> None:
         """Commits the Build, pending Run promotions and their generation together."""
 
         with self._database() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            promoted = self._promote_matching_runs(connection, normalized)
+            round_state = self._check_round_input(connection, normalized['cycle_id'], build_id=normalized['build_id'],
+                confirmation=round_confirmation, manifest_sha=manifest_sha256)
+            promoted = self._promote_matching_runs(connection, normalized, round_state["round_number"])
             if normalized.get("platform") == "android":
-                self._insert_android_build(connection, normalized, manifest_sha256, manifest_json, promoted)
+                self._insert_android_build(connection, normalized, manifest_sha256, manifest_json, promoted, round_state["round_number"])
             else:
-                self._insert_ios_build(connection, normalized, manifest_sha256, manifest_json, promoted)
+                self._insert_ios_build(connection, normalized, manifest_sha256, manifest_json, promoted, round_state["round_number"])
+            if round_state['lifecycle'] == 'finalizing':
+                from ioscoverage.storage.cycle_rounds import canonical
+                inventory = self.input_inventory(connection,normalized['cycle_id'],round_state['round_number'])
+                connection.execute('UPDATE cycle_rounds SET cutoff_json=?,revision=revision+1 WHERE task_id=?',
+                    (canonical(inventory),round_state['task_id']))
             if promoted:
                 AnalysisStateStore.request_in_transaction(
                     connection, normalized["cycle_id"], "pending_runs_promoted",
-                    None, self._utc_now(),
+                    None, self._utc_now(), **({"task_id":round_state["task_id"]} if round_state["round_number"]>1 or connection.execute("SELECT current_round FROM coverage_cycles WHERE id=?",(normalized["cycle_id"],)).fetchone()[0]!=round_state["round_number"] else {}),
                 )
 
-    def _insert_ios_build(self, connection, normalized, manifest_sha256, manifest_json, promoted):
+    def _insert_ios_build(self, connection, normalized, manifest_sha256, manifest_json, promoted, round_number):
         artifacts = normalized["artifacts"]
         macho_uuids = normalized["macho_uuids"]
         debug_artifact = artifacts.get("debug_dylib")
@@ -200,8 +220,8 @@ class BuildStoreMixin:
                 manifest_sha256, manifest_json,
                 main_executable_sha256, main_executable_size,
                 debug_dylib_sha256, debug_dylib_size, dsym_sha256, dsym_size,
-                artifact_state, pending_runs_promoted, created_at
-            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
+                artifact_state, pending_runs_promoted, created_at, round_number
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)
             """,
             (
                 normalized["build_id"],
@@ -230,6 +250,7 @@ class BuildStoreMixin:
                 artifacts["dsym"]["size"],
                 promoted,
                 self._utc_now(),
+                round_number,
             ),
         )
 
@@ -379,6 +400,9 @@ class BuildStoreMixin:
             path = base / "artifacts" / ARTIFACT_STORAGE_NAMES[field_name]
             if path.is_file():
                 continue
+            relative = path.relative_to(self.data_dir.parent).as_posix()
+            if row is not None and self.retired_path(row,relative):
+                continue
             if row is not None and evidence_store is not None and evidence_store.build_artifact_is_retained(
                 cycle_id, build_id, row["manifest_sha256"], field_name
             ):
@@ -390,10 +414,10 @@ class BuildStoreMixin:
         with self._database() as connection:
             return connection.execute("SELECT * FROM builds WHERE id = ?", (build_id,)).fetchone()
 
-    def _promote_matching_runs(self, connection, manifest):
+    def _promote_matching_runs(self, connection, manifest, round_number):
         """Keeps conflicting pending evidence untouched and promotes exact package matches."""
         promoted = 0
-        rows = connection.execute("SELECT id, metadata_json FROM runs WHERE cycle_id=? AND build_id=? AND state='pending_build'", (manifest["cycle_id"], manifest["build_id"])).fetchall()
+        rows = connection.execute("SELECT id, metadata_json FROM runs WHERE cycle_id=? AND build_id=? AND round_number=? AND state='pending_build'", (manifest["cycle_id"], manifest["build_id"], round_number)).fetchall()
         for row in rows:
             if run_matches_build(json.loads(row["metadata_json"]), manifest):
                 connection.execute("UPDATE runs SET state='uploaded', analyzable=1, error_message=NULL WHERE id=?", (row["id"],))
@@ -402,11 +426,11 @@ class BuildStoreMixin:
                 connection.execute("UPDATE runs SET error_message='run_build_mismatch' WHERE id=?", (row["id"],))
         return promoted
 
-    def _insert_android_build(self, connection, manifest, manifest_sha256, manifest_json, promoted):
+    def _insert_android_build(self, connection, manifest, manifest_sha256, manifest_json, promoted, round_number):
         connection.execute("""INSERT INTO builds
             (id, cycle_id, schema_version, git_sha, target_sha_at_build, merge_base_sha,
              manifest_sha256, manifest_json, artifact_state, pending_runs_promoted,
-             created_at, platform, coverage_engine)
-            VALUES (?, ?, 2, ?, ?, ?, ?, ?, 'ready', ?, ?, 'android', 'jacoco')""",
+             created_at, platform, coverage_engine, round_number)
+            VALUES (?, ?, 2, ?, ?, ?, ?, ?, 'ready', ?, ?, 'android', 'jacoco', ?)""",
             (manifest["build_id"], manifest["cycle_id"], manifest["git_sha"], manifest["target_sha_at_build"],
-             manifest["merge_base_sha"], manifest_sha256, manifest_json, promoted, self._utc_now()))
+             manifest["merge_base_sha"], manifest_sha256, manifest_json, promoted, self._utc_now(), round_number))

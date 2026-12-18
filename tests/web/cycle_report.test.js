@@ -19,7 +19,7 @@ function detail(s, text = 'latest documentation') {
     file:s.projection.files[0], lines:[{new_line_number:3, state:'not_measurable', coverage_source:'none', source_text:text}]};
 }
 function page() {
-  const elements = new Map(), calls = [], pending = [];
+  const elements = new Map(), calls = [], pending = [], timers = [];
   function element() {
     return {children:[], handlers:{}, hidden:true, checked:false,
       append(...items) { this.children.push(...items); },
@@ -37,14 +37,14 @@ function page() {
       calls.push(path);
       if (path === '/api/v1/auth/session') return Promise.reject(new Error('anonymous'));
       return new Promise((resolve, reject) => pending.push({path, options, resolve, reject}));
-    }, setTimeout:()=>1, clearTimeout:()=>{}});
+    }, setTimeout:(_callback, delay)=>{timers.push(delay);return 1;}, clearTimeout:()=>{}});
   vm.runInContext(source, context);
   const tick = () => new Promise(resolve => setImmediate(resolve));
   async function reply(payload, status = 200, index = 0) {
     pending.splice(index, 1)[0].resolve({ok:status === 200, status, json:async()=>payload});
     await tick();
   }
-  return {context, calls, pending, reply, tick, heading, document, el:id=>document.getElementById(id),
+  return {context, calls, pending, timers, reply, tick, heading, document, el:id=>document.getElementById(id),
     run:script=>vm.runInContext(script, context)};
 }
 
@@ -513,4 +513,30 @@ test('partial rows stay in the uncovered filter without a mark button', async ()
   assert.equal(rows[0].children[4], undefined);
   assert.equal(rows[1].children[1].textContent, 'Uncovered');
   assert.equal(rows[1].children[4].textContent, 'Mark Unreachable');
+});
+
+
+test('final archive preserves evidence time, retired origin and reopening-only refresh', async () => {
+  const p = page(); await p.tick(); const s = snapshot();
+  Object.assign(s, {lifecycle:'archived', round_number:1, archive_id:s.presentation_id,
+    archived_at:'2026-12-01T00:00:00Z', platform:'android', can_manage_mr_line_marks:false,
+    analysis_origin:s.report, report:null, notice:'Final MR archive (read only).'});
+  s.analysis = {status:'failed', display_status:'archived'};
+  s.projection.updated_at = '2026-01-02T03:04:05Z';
+  await p.reply(s);
+  assert.equal(p.heading.textContent, 'Android Final MR Coverage');
+  assert.equal(p.el('status-text').textContent, 'Archived');
+  assert.match(p.el('build-report-meta').textContent, /Source Build old-build.*retired/);
+  assert.match(p.el('updated-at').textContent, /Coverage evidence updated/);
+  assert.match(p.el('diff-title').textContent, /Final MR/);
+  assert.equal(p.el('retry-analysis').hidden, true);
+  assert.equal(p.timers.at(-1),60000);
+  assert.ok(!p.calls.some(path=>path.endsWith('/report')));
+});
+
+test('damaged archive never falls back to retired formal report', async () => {
+  const p = page(); await p.tick();
+  await p.reply({error:'mr_archive_invalid',message:'Restore a verified archive'},500);
+  assert.ok(!p.calls.some(path=>path.endsWith('/report')));
+  assert.match(p.el('page-error').textContent,/verified archive/);
 });

@@ -173,3 +173,20 @@ Class-table canonical raw shares only the complete typed `(class_name,class_id,c
 - Concurrent exact mark replays may only acknowledge their own still-active UUID
   under the writer lock with matching version, evidence, creator and head. This
   cannot revive an ended mark or authorize a stale revoke/different mutation.
+
+## Ended MR lifecycle
+
+- Closed and merged observations durably close new input intake; successful prior
+  receipts remain analysis obligations. Pending input, real failure or unresolved
+  marks cannot be ignored by timeout or latest-success fallback.
+- Final MR archives, not copies of formal Build reports, own historical display.
+  Publish/fsync/full readback precedes the archive-reference transaction.
+- Reopening creates a new isolated round in the same Cycle and requires a new
+  explicitly confirmed Build; no old hits, marks or formal success are inherited.
+- Archived exact replay verifies original uploaded bytes and acknowledges only
+  the original receipt; it never schedules or restores retired payloads. Missing
+  bytes require exact prepared retirement evidence, not merely archived status.
+- New final-round retirement is offline and exact-plan-only. Runtime ownership,
+  archive keeper and candidate identities, full Android closure and durable
+  quarantine progress remain mandatory. No Git/backup/archive deletion or old
+  analysis reconstruction is promised. See `docs/mr_final_archive.md`.

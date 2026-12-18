@@ -41,6 +41,7 @@ class BuildRoutesMixin:
                 {"manifest"}, set(),
                 self.config.max_build_artifact_bytes * 3 + MULTIPART_OVERHEAD_BYTES,
                 optional_file_fields={"main_executable", "dsym", "debug_dylib", "apk", "analysis_bundle"},
+                optional_text_fields={"round_confirmation"},
             )
             manifest = self._decode_json_field(text_fields["manifest"], "manifest")
             artifacts = {
@@ -48,7 +49,8 @@ class BuildRoutesMixin:
             }
             try:
                 build, duplicate = self.config.coverage_store.register_build(
-                    manifest, artifacts, self.config.max_build_artifact_bytes
+                    manifest, artifacts, self.config.max_build_artifact_bytes,
+                    round_confirmation=text_fields.get("round_confirmation"),
                 )
             except CoverageStoreError as error:
                 if error.code == "artifact_set_mismatch" and manifest.get("schema_version") != 2 and not {"main_executable", "dsym"}.issubset(file_fields):
@@ -61,7 +63,8 @@ class BuildRoutesMixin:
                 synchronizer.ensure_cycle(str(manifest["cycle_id"]), tuple(
                     str(manifest[name]).lower() for name in ("git_sha", "target_sha_at_build", "merge_base_sha")))
                 build, duplicate = self.config.coverage_store.register_build(
-                    manifest, artifacts, self.config.max_build_artifact_bytes
+                    manifest, artifacts, self.config.max_build_artifact_bytes,
+                    round_confirmation=text_fields.get("round_confirmation"),
                 )
         except RepositorySyncError as error:
             self._log_event("repository_sync_failed", level=logging.WARNING, reason=error.code)
@@ -82,6 +85,7 @@ class BuildRoutesMixin:
             HTTPStatus.OK if duplicate else HTTPStatus.CREATED,
             {
                 "status": "registered",
+                **({"round_lifecycle": "archived", "analysis_available": False} if build.get('round_lifecycle')=='archived' else {}),
                 "build_id": build["id"],
                 "cycle_id": build["cycle_id"],
                 "artifact_state": build["artifact_state"],

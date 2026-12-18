@@ -197,3 +197,12 @@ Tests: `tests/server/test_mcp_*.py`. Run standard SDK acceptance by setting
 `MCP_SDK_PYTHON` to a Python environment with `mcp>=1.20,<2` and running
 `python3 -m unittest tests.server.test_mcp_sdk`. Other tests require only the
 existing service/test toolchain and temporary local HTTP ports.
+
+## Final MR archives
+
+`get_coverage_summary` accepts optional `round_number`; its result distinguishes
+`lifecycle`, `round_number`, `archive_id`, `archived_at` and safe `archives` links.
+Archived `formal_report` is null; file/line tools accept the issued archive
+presentation ID after reopening. These reads use existing visibility checks and
+require no GitLab/Git/analyzer availability. Archived marks/retries are rejected.
+See [final archive contract](mr_final_archive.md).

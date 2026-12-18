@@ -33,7 +33,7 @@ def file_identity(path):
     return dict(size=path.stat().st_size,sha256=digest.hexdigest())
 
 
-def references(root,cycle_id):
+def references(root,cycle_id,build_ids=None):
     """Issue content-bound references; incomplete directories never authorize evidence."""
     directory = root/'android-build'/cycle_id
     result = []
@@ -42,6 +42,8 @@ def references(root,cycle_id):
     if directory.is_symlink():
         raise ValueError('unsafe Android evidence root')
     for build in sorted(directory.iterdir()):
+        if build_ids is not None and build.name not in build_ids:
+            continue
         if build.is_symlink() or not build.is_dir():
             raise ValueError('unsafe Android Build evidence')
         for completed in sorted(build.iterdir()):

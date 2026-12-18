@@ -40,7 +40,10 @@ class ReportRoutesMixin:
             self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "merge_request_coverage_resolver_unavailable"})
             return
         try:
-            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=3)
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=4)
+            round_value=query.pop('round_number',None)
+            if round_value is not None and (len(round_value)!=1 or re.fullmatch(r'[1-9][0-9]{0,8}',round_value[0]) is None):
+                raise CoverageStoreError('invalid_fields','Invalid testing round')
             if query and (set(query) != {"page_version", "presentation_id", "file_id"}
                           or any(len(values) != 1 for values in query.values())):
                 raise CoverageStoreError("invalid_fields", "MR detail identity is invalid")
@@ -49,9 +52,9 @@ class ReportRoutesMixin:
                            or any(re.fullmatch(r"[0-9a-f]{64}", params[key]) is None
                                   for key in ("presentation_id", "file_id"))):
                 raise CoverageStoreError("invalid_fields", "MR detail identity is invalid")
-            document = resolver.resolve_cycle_presentation(cycle_id, **params)
+            document = resolver.resolve_cycle_presentation(cycle_id, **params, round_number=int(round_value[0]) if round_value else None)
             if not params and document.get("presentation_id") is not None:
-                document["can_manage_mr_line_marks"] = self._can_manage_mr_line_marks(
+                document["can_manage_mr_line_marks"] = document.get("lifecycle") != "archived" and self._can_manage_mr_line_marks(
                     cycle_id, self._resolve_principal())
         except GitLabMRClientError as error:
             self._send_gitlab_error(error)

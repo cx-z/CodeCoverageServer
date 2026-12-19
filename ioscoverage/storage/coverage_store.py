@@ -43,6 +43,8 @@ class CoverageStore(
         project_registry: ProjectRegistry,
         artifact_validator: XcodeArtifactValidator,
         retained_evidence_store: RetainedBuildEvidenceStore = None,
+        macho_compression=None,
+        macho_compression_observer=None,
     ):
         """Initializes schema and the process-local mutation lock for one store."""
 
@@ -51,6 +53,8 @@ class CoverageStore(
         self.project_registry = project_registry
         self.artifact_validator = artifact_validator
         self.retained_evidence_store = retained_evidence_store
+        self.macho_compression = macho_compression
+        self.macho_compression_observer = macho_compression_observer
         self._mutation_lock = threading.RLock()
         from ioscoverage.lifecycle.reader_gate import RuntimeReaderGate
         self.reader_gate = RuntimeReaderGate()

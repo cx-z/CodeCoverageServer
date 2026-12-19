@@ -22,6 +22,7 @@ class ServerDeploymentConfiguration:
 
     runtime_paths: RuntimePaths
     anonymous_read: bool = False
+    ios_macho_compression: bool = False
 
     @classmethod
     def load(cls, path: Path = DEFAULT_SERVER_CONFIG_PATH) -> "ServerDeploymentConfiguration":
@@ -42,6 +43,7 @@ class ServerDeploymentConfiguration:
         return cls(
             runtime_paths=cls._parse_runtime_paths(payload),
             anonymous_read=cls._parse_anonymous_read(payload),
+            ios_macho_compression=cls._parse_ios_macho_compression(payload),
         )
 
     @staticmethod
@@ -49,7 +51,7 @@ class ServerDeploymentConfiguration:
         """Accepts one repository-relative or external absolute runtime root."""
 
         if not isinstance(payload, Mapping) or not set(payload).issubset(
-            {"schema_version", "runtime_root", "anonymous_read"}
+            {"schema_version", "runtime_root", "anonymous_read", "ios_macho_compression"}
         ):
             raise ServerDeploymentConfigurationError(
                 "config/server.json has unknown or missing fields"
@@ -81,4 +83,13 @@ class ServerDeploymentConfiguration:
             raise ServerDeploymentConfigurationError(
                 "anonymous_read in config/server.json must be a boolean"
             )
+        return value
+
+    @staticmethod
+    def _parse_ios_macho_compression(payload: Mapping[str, object]) -> bool:
+        """Opt in only new iOS coverage-binary publication, without changing Build identity."""
+
+        value = payload.get("ios_macho_compression", False)
+        if not isinstance(value, bool):
+            raise ServerDeploymentConfigurationError("ios_macho_compression must be a boolean")
         return value

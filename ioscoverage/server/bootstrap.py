@@ -71,15 +71,24 @@ def create_server(
     enable_mr_finalization: bool = True,
     repository_sync_interval_seconds: float = DEFAULT_REPOSITORY_SYNC_INTERVAL_SECONDS,
     termination_requested: Optional[Callable[[], bool]] = None,
+    ios_macho_compression: bool = False,
 ) -> ProbeHTTPServer:
     """Creates a server whose mutable paths and projects are startup-fixed."""
 
     runtime_paths.prepare_directories()
     artifact_validator = XcodeArtifactValidator(developer_dir or DEFAULT_DEVELOPER_DIR)
     retained_evidence_store = RetainedBuildEvidenceStore(runtime_paths.analysis_dir)
+    from ioscoverage.integrations.macho_compression import MachOCompression
+    compression = MachOCompression(
+        (runtime_process_lock.lease_descriptor,) if runtime_process_lock is not None else ()
+    ) if ios_macho_compression else None
     coverage_store = CoverageStore(
         runtime_paths.database, runtime_paths.data_dir, project_registry, artifact_validator,
         retained_evidence_store=retained_evidence_store,
+        macho_compression=compression,
+        macho_compression_observer=(lambda event: write_log(
+            logger or logging.getLogger("ios_coverage_server"), "ios_macho_compression", **event
+        )) if ios_macho_compression else None,
     )
     analysis_state_store = coverage_store.analysis_state_store
     account_store = AccountStore(runtime_paths.database)
@@ -240,6 +249,7 @@ def main() -> None:
                 packaging_token=packaging_token,
                 runtime_process_lock=runtime_lock, enable_runtime_cleanup=True,
                 anonymous_read=deployment.anonymous_read,
+                ios_macho_compression=deployment.ios_macho_compression,
                 enable_mr_finalization=not arguments.disable_mr_finalization,
                 termination_requested=lambda: termination.requested,
             )

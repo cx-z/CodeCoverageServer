@@ -20,6 +20,7 @@ from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.common import *
 from ioscoverage.storage.android_contract import validate_manifest, run_matches_build
 from ioscoverage.storage.android_bundle import validate_bundle
+from ioscoverage.integrations.macho_compression import MachOCompressionError
 
 
 class BuildStoreMixin:
@@ -127,6 +128,26 @@ class BuildStoreMixin:
                     except ArtifactValidationError as error:
                         raise CoverageStoreError(error.code, error.message) from error
                     normalized["macho_uuids"] = actual_uuids
+                    if self.macho_compression is not None:
+                        role = str(normalized["coverage_binary"])
+                        descriptor = normalized["artifacts"][role]
+                        try:
+                            outcome = self.macho_compression.convert(
+                                artifact_paths[role], descriptor["size"], descriptor["sha256"],
+                                staging_dir,
+                            )
+                        except MachOCompressionError as error:
+                            # An optional optimization never bypasses immutable-input validation.
+                            if error.code in ("compression_input_invalid", "compression_identity_mismatch",
+                                              "compression_source_changed"):
+                                raise CoverageStoreError(error.code, error.message) from error
+                            outcome = dict(status="skipped", reason=error.code)
+                        if outcome["status"] == "skipped":
+                            # Returned skips and raised optimization failures both retain
+                            # the source; neither may bypass publication identity checks.
+                            self._verify_persisted_file(artifact_paths[role], descriptor["size"], descriptor["sha256"])
+                        if self.macho_compression_observer is not None:
+                            self.macho_compression_observer(dict(outcome, cycle_id=cycle_id, build_id=build_id))
                 self._fsync_directory(artifact_dir)
                 recovered = self._publish_input(staging_dir, final_dir)
                 try:

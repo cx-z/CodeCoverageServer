@@ -113,6 +113,20 @@ class ServerDeploymentConfigurationTests(unittest.TestCase):
                 ):
                     ServerDeploymentConfiguration.load(self.config)
 
+    def test_macho_compression_requires_explicit_boolean_opt_in(self):
+        """Existing deployments remain unchanged and truthy strings cannot enable writes."""
+
+        base = {"schema_version": 1, "runtime_root": str(self.runtime)}
+        self.write(base)
+        self.assertFalse(ServerDeploymentConfiguration.load(self.config).ios_macho_compression)
+        for value in (True, False):
+            self.write(dict(base, ios_macho_compression=value))
+            self.assertEqual(ServerDeploymentConfiguration.load(self.config).ios_macho_compression, value)
+        for value in ('true', 1, None, {}):
+            self.write(dict(base, ios_macho_compression=value))
+            with self.assertRaisesRegex(ServerDeploymentConfigurationError, 'ios_macho_compression'):
+                ServerDeploymentConfiguration.load(self.config)
+
 
 if __name__ == "__main__":
     unittest.main()

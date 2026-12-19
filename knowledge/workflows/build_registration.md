@@ -3,6 +3,7 @@
 1. **Entry:** packaging Token or operator compatibility `POST /api/v1/builds` multipart.
 2. **Call chain:** router -> `BuildRoutesMixin` -> bounded multipart parser -> `CoverageStore.register_build` -> Cycle.project -> ProjectRegistry repository/Bundle allowlist -> Git and Xcode validators.
 3. **Persistence:** manifest and artifacts stage under `data/.staging`, then publish using generic logical-role filenames; original safe upload names stay in the manifest.
+   With startup `ios_macho_compression=true` (default false), validated iOS staging compresses only the manifest-selected coverage binary through the existing serial mutation boundary before publication. Unsupported/ineffective conversion keeps the ordinary file; source identity failures reject. Effective compressed bytes still satisfy the original manifest and exact-orphan recovery. Replay never converts published files. See `docs/ios_macho_compression.md`.
 4. **Background trigger:** on both platforms, the Build, pending Run promotion results, and generation request share one SQLite transaction. A Build promoting one or more Runs adds one generation and HTTP calls `notify_persisted` after commit. A Build with zero promotions or an exact replay adds zero generations.
 5. **Success:** created or idempotent replay response with the existing fields.
 6. **Failure:** set/size/SHA/Git/UUID/ZIP/identity failures publish no partial Build; a replay cannot replace Build identity.

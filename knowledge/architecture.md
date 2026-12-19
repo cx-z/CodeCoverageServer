@@ -57,6 +57,8 @@ ioscoverage/
 - `storage.coverage_store` is the stable facade over Cycle/Build/Run mixins; `storage.accounts.AccountStore` independently owns users and Sessions. HTTP code never opens SQLite directly.
 - `analysis` reads immutable database/file identities and fixed Git objects. The scheduler invokes the orchestrator, which dispatches by trusted platform/engine: the LLVM single-Build/diff/cumulative analyzers or `analysis.android.AndroidCycleAnalyzer` with an installed JaCoCo helper. See [analysis](modules/analysis.md) for platform-specific proof and publication rules.
 - `integrations` owns subprocess/network boundaries for project-selected Git, Xcode artifacts, and registered GitLab MR GET.
+- `integrations.macho_compression` owns bounded system-tool filesystem conversion. Startup can inject it into storage's unpublished iOS registration staging; `lifecycle.macho_compression` resolves exact offline Build targets under the runtime lock. Neither introduces a worker, database state, new byte format or analysis reader dependency. See `docs/ios_macho_compression.md`.
+  On shutdown the HTTP server disables later conversions under the store mutation guard after an entered conversion/publication drains, before bootstrap releases the runtime lease; daemon request threads cannot abandon that operation.
 - `cli` validates command arguments and formats results; it does not duplicate analysis logic.
 - `lifecycle` verifies the latest report graph, coordinates the server process lock, publishes retained same-Build evidence, and removes only proven redundant runtime paths.
 

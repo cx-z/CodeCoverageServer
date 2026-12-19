@@ -82,6 +82,12 @@ class ProbeHTTPServer(ThreadingHTTPServer):
                 except BaseException as error:
                     errors.append(error)
         finally:
+            # Request threads are daemons. Drain an entered conversion/publication before
+            # bootstrap releases the runtime lease, and prevent late requests converting.
+            store = self.config.coverage_store
+            if getattr(store, "macho_compression", None) is not None:
+                with store.maintenance_guard():
+                    store.macho_compression = None
             super().server_close()
         if errors:
             raise errors[0]

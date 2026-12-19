@@ -4,6 +4,8 @@
 
 Validate immutable registered inputs, run fixed Xcode 26.3 LLVM commands per Build, map the current Build to its fixed Git diff, conservatively accumulate unchanged historical regions, publish content-addressed evidence, and orchestrate all valid inputs for a Cycle.
 
+Optional iOS coverage-binary filesystem compression is owned by registration/offline maintenance, not analysis. LLVM and integrity readers continue normal file reads of identical bytes; no decompression cache, concurrency increase, input identity or analyzer-version change is needed. See `docs/ios_macho_compression.md`.
+
 For Android MR residency, `mr_presentation.android_raw_coordinates` computes an
 owner-local historical-coordinate superset through the existing complete-source,
 rename and ambiguity mapping. Failed mappings retain full raw for that Build.

@@ -597,6 +597,200 @@ class APIContractTests(unittest.TestCase):
         self.assertIn("debug_dylib", detail["build"]["artifacts"])
         self.assertEqual(detail["build"]["debug_dylib_uuids"], self.debug_uuids)
 
+    def test_macho_compression_changes_only_selected_role_and_replay_keeps_identity(self):
+        """Real compression occurs after UUID validation and leaves all protocol facts intact."""
+
+        from ioscoverage.integrations.macho_compression import MachOCompression, COMPRESSED
+        self.server.config.coverage_store.macho_compression = MachOCompression()
+        manifest, files = self.build_material(coverage_binary='debug_dylib', include_debug_dylib=True)
+        self.assertEqual(self.register_build(manifest, files)[0], 201)
+        base = self.data_dir/'cycles'/self.cycle_id/'builds'/manifest['build_id']
+        self.assertTrue((base/'artifacts/debug_dylib.bin').stat().st_flags & COMPRESSED)
+        self.assertFalse((base/'artifacts/main_executable.bin').stat().st_flags & COMPRESSED)
+        self.assertFalse((base/'artifacts/dsym.zip').stat().st_flags & COMPRESSED)
+        self.assertEqual((base/'artifacts/debug_dylib.bin').read_bytes(), files['debug_dylib'][1])
+        self.assertEqual(self.register_build(manifest, files)[0], 200)
+        self.assertEqual(json.loads((base/'manifest.json').read_text()), manifest)
+
+    def test_macho_compression_tool_failure_falls_back_without_losing_build(self):
+        """An optional conversion failure publishes the already validated ordinary input."""
+
+        from ioscoverage.integrations.macho_compression import MachOCompressionError
+        for code in ('compression_tool_failed', 'compression_candidate_invalid', 'compression_metadata_mismatch'):
+            with self.subTest(code=code):
+                converter = Mock()
+                converter.convert.side_effect = MachOCompressionError(code, 'fixture')
+                self.server.config.coverage_store.macho_compression = converter
+                manifest, files = self.build_material()
+                self.assertEqual(self.register_build(manifest, files)[0], 201)
+                path = self.data_dir/'cycles'/self.cycle_id/'builds'/manifest['build_id']/'artifacts/main_executable.bin'
+                self.assertEqual(path.read_bytes(), files['main_executable'][1])
+                self.assertEqual(converter.convert.call_count, 1)
+                self.assertEqual(self.register_build(manifest, files)[0], 200)
+                self.assertEqual(converter.convert.call_count, 1)
+
+    def test_compression_cannot_fall_back_on_invalid_source_identity(self):
+        """An input integrity failure must never become optional optimization success."""
+
+        from ioscoverage.integrations.macho_compression import MachOCompressionError
+        converter = Mock()
+        converter.convert.side_effect = MachOCompressionError('compression_identity_mismatch', 'fixture')
+        self.server.config.coverage_store.macho_compression = converter
+        manifest, files = self.build_material()
+        self.assertNotEqual(self.register_build(manifest, files)[0], 201)
+        base = self.data_dir/'cycles'/self.cycle_id/'builds'/manifest['build_id']
+        self.assertFalse(base.exists())
+        def drift_then_fail(path, *_args, **_kwargs):
+            path.write_bytes(b'changed during failed conversion')
+            raise MachOCompressionError('compression_candidate_invalid', 'fixture')
+        converter.convert.side_effect = drift_then_fail
+        manifest, files = self.build_material()
+        self.assertNotEqual(self.register_build(manifest, files)[0], 201)
+        base = self.data_dir/'cycles'/self.cycle_id/'builds'/manifest['build_id']
+        self.assertFalse(base.exists())
+
+    def test_shutdown_waits_for_entered_macho_conversion_and_disables_new_conversion(self):
+        """Daemon request threads cannot abandon an entered conversion/publication on stop."""
+
+        from ioscoverage.integrations.macho_compression import MachOCompression
+        entered, release, closed = threading.Event(), threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        real = MachOCompression()
+        def convert(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):raise AssertionError('test conversion release timed out')
+            return real.convert(*args, **kwargs)
+        self.server.config.coverage_store.macho_compression = Mock(convert=convert)
+        manifest, files = self.build_material()
+        response = []
+        upload = threading.Thread(target=lambda: response.append(self.register_build(manifest, files)))
+        upload.start()
+        self.assertTrue(entered.wait(3))
+        def stop():
+            self.server.shutdown()
+            self.server.server_close()
+            closed.set()
+        closer = threading.Thread(target=stop)
+        closer.start()
+        try:
+            self.assertFalse(closed.wait(.1))
+        finally:
+            release.set()
+        upload.join(5)
+        closer.join(5)
+        self.assertTrue(closed.is_set())
+        self.assertEqual(response[0][0], 201)
+        self.assertIsNone(self.server.config.coverage_store.macho_compression)
+
+    def test_every_returned_compression_skip_preserves_publication_identity(self):
+        """Skip results are optional representation outcomes, never proof of retained input."""
+
+        for reason in ('compression_not_effective', 'restore_not_effective', 'no_space_saving',
+                       'tool_unavailable', 'already_plain', 'already_compressed'):
+            for drift in (False,True):
+                with self.subTest(reason=reason,drift=drift):
+                    def skip(path, *_args, **_kwargs):
+                        if drift:
+                            with path.open('r+b') as source:
+                                source.seek(-1,os.SEEK_END)
+                                source.write(b'!')
+                        return dict(status='skipped',reason=reason)
+                    self.server.config.coverage_store.macho_compression = Mock(convert=skip)
+                    manifest, files = self.build_material()
+                    status, _ = self.register_build(manifest,files)
+                    base = self.data_dir/'cycles'/self.cycle_id/'builds'/manifest['build_id']
+                    if drift:
+                        self.assertNotEqual(status,201)
+                        self.assertFalse(base.exists())
+                        self.assertIsNone(self.server.config.coverage_store._find_build(manifest['build_id']))
+                    else:
+                        self.assertEqual(status,201)
+                        self.assertEqual((base/'artifacts/main_executable.bin').read_bytes(),files['main_executable'][1])
+
+    def test_offline_macho_maintenance_dry_run_lock_compress_restore_and_drift(self):
+        """Only exact active input may change representation under exclusive runtime ownership."""
+
+        from ioscoverage.integrations.macho_compression import MachOCompressionError, COMPRESSED
+        from ioscoverage.lifecycle.macho_compression import MachOCompressionMaintenance
+        from ioscoverage.lifecycle.runtime_lock import RuntimeProcessLock, RuntimeLockError
+        manifest, files = self.build_material()
+        self.assertEqual(self.register_build(manifest, files)[0], 201)
+        paths = RuntimePaths.from_root(self.root)
+        maintenance = MachOCompressionMaintenance(paths)
+        bid = manifest['build_id']
+        path = self.data_dir/'cycles'/self.cycle_id/'builds'/bid/'artifacts/main_executable.bin'
+        inode = path.stat().st_ino
+        database_bytes = self.database.read_bytes()
+        result = maintenance.run(self.cycle_id, bid)
+        self.assertEqual(result['status'], 'dry_run')
+        self.assertEqual(path.stat().st_ino, inode)
+        with RuntimeProcessLock(paths.server_lock):
+            with self.assertRaises(RuntimeLockError):
+                maintenance.run(self.cycle_id, bid, apply=True)
+        self.assertEqual(maintenance.run(self.cycle_id, bid, apply=True)['status'], 'compressed')
+        self.assertTrue(path.stat().st_flags & COMPRESSED)
+        self.assertEqual(maintenance.run(self.cycle_id, bid, apply=True)['reason'], 'already_compressed')
+        self.assertEqual(maintenance.run(self.cycle_id, bid, apply=True, restore=True)['status'], 'restored')
+        self.assertFalse(path.stat().st_flags & COMPRESSED)
+        self.assertEqual(path.read_bytes(), files['main_executable'][1])
+        self.assertEqual(self.database.read_bytes(), database_bytes)
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("UPDATE cycle_rounds SET lifecycle='archived' WHERE cycle_id=?", (self.cycle_id,))
+        with self.assertRaisesRegex(MachOCompressionError, 'active'):
+            maintenance.run(self.cycle_id, bid, apply=True)
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("UPDATE cycle_rounds SET lifecycle='active' WHERE cycle_id=?", (self.cycle_id,))
+        original = path.with_suffix('.saved')
+        path.rename(original)
+        path.symlink_to(original)
+        with self.assertRaisesRegex(MachOCompressionError, 'symlinks'):
+            maintenance.run(self.cycle_id, bid, apply=True)
+        path.unlink()
+        original.rename(path)
+        path.write_bytes(b'corrupted')
+        with self.assertRaises(MachOCompressionError):
+            maintenance.run(self.cycle_id, bid, apply=True)
+        self.assertEqual(path.read_bytes(), b'corrupted')
+
+    def test_unsupported_host_maintenance_emits_json_without_stat_flags(self):
+        """Host emulation covers the public CLI result, not only converter skip behavior."""
+
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from ioscoverage.cli.compress_ios_macho import main
+        from ioscoverage.server.deployment import ServerDeploymentConfiguration
+        manifest, files = self.build_material()
+        self.assertEqual(self.register_build(manifest,files)[0],201)
+        path = self.data_dir/'cycles'/self.cycle_id/'builds'/manifest['build_id']/'artifacts/main_executable.bin'
+        inode = path.stat().st_ino
+        real_stat, real_fstat = Path.stat, os.fstat
+        def without_flags(info):
+            return SimpleNamespace(**{key:getattr(info,key) for key in dir(info)
+                                      if key.startswith('st_') and key!='st_flags'})
+        def portable_stat(current,*args,**kwargs):
+            info = real_stat(current,*args,**kwargs)
+            return without_flags(info) if current==path else info
+        def portable_fstat(fd):
+            info = real_fstat(fd)
+            return without_flags(info) if info.st_ino==inode else info
+        deployment = ServerDeploymentConfiguration(RuntimePaths.from_root(self.root))
+        for extra,reason in (([], 'tool_unavailable'),(['--restore'],'already_plain')):
+            with self.subTest(arguments=extra), \
+                 patch('ioscoverage.cli.compress_ios_macho.ServerDeploymentConfiguration.load',return_value=deployment), \
+                 patch('ioscoverage.integrations.macho_compression.sys.platform','linux'), \
+                 patch.object(Path,'stat',portable_stat), patch('os.fstat',portable_fstat):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    code = main(['--cycle-id',self.cycle_id,'--build-id',manifest['build_id'],'--apply',*extra])
+                self.assertEqual(code,0,output.getvalue())
+                result = json.loads(output.getvalue())
+                self.assertEqual(result['status'],'skipped')
+                self.assertEqual(result['reason'],reason)
+                self.assertFalse(result['compressed'])
+                self.assertFalse(result['compressed_before'])
+        self.assertEqual(path.stat().st_ino,inode)
+        self.assertEqual(path.read_bytes(),files['main_executable'][1])
+
     def test_debug_dylib_coverage_with_real_dylib_succeeds(self) -> None:
         """Registers the ordinary Debug shape with the dylib as analysis subject."""
 

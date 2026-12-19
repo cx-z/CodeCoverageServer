@@ -21,6 +21,8 @@ cp config/server.example.json config/server.json
 
 `runtime_root` 可以是相对于服务端 Git 仓库根目录的路径（例如 `../runtime_root`），也兼容外部绝对路径；不相对于 `config/` 或当前工作目录。数据目录保持在源码仓之外。配置缺失、为空、包含未知字段、版本错误或路径非法时，服务不会启动，也不会创建 Token、数据库或日志。
 
+可选布尔项 `ios_macho_compression` 默认 `false`；显式开启后，仅在新 iOS Build 校验后的未发布 staging 中尝试低内存 APFS 透明压缩。现有文件不自动批量转换，关闭开关也不自动解压。部署、精确存量维护和恢复命令见 [Mach-O 透明压缩](ios_macho_compression.md)。
+
 然后准备注册表：
 
 ```bash

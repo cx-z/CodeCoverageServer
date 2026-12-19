@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
   "runtime_root": "",
-  "anonymous_read": false
+  "anonymous_read": false,
+  "ios_macho_compression": false
 }

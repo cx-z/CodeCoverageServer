@@ -42,6 +42,7 @@ class ArchitectureCompatibilityTests(unittest.TestCase):
         """Keeps every documented root command available after packaging."""
 
         commands = [
+            "compress_ios_macho.py",
             "server.py",
             "analyze_single_build.py",
             "analyze_single_build_diff.py",
@@ -129,6 +130,7 @@ class ArchitectureCompatibilityTests(unittest.TestCase):
         """Prevents business logic from drifting back into documented root commands."""
 
         for name in (
+            "compress_ios_macho.py",
             "server.py",
             "analyze_single_build.py",
             "analyze_single_build_diff.py",

@@ -14,6 +14,7 @@ from ioscoverage.server.mr_mark_observer import RECOVERY_BATCH_SIZE
 
 DEFAULT_REPOSITORY_SYNC_INTERVAL_SECONDS = 60.0
 MARK_RECOVERY_PROOF_SECONDS = 2.0
+REPOSITORY_SHUTDOWN_SECONDS = 20.0
 
 
 class RepositorySyncService:
@@ -71,11 +72,12 @@ class RepositorySyncService:
     def ensure_cycle(self, cycle_id, required_shas):
         """Waits a bounded time for one missing-object repair outside storage locks."""
 
-        future = self.request_cycle(cycle_id, required_shas)
-        try:
-            future.result(timeout=120.0)
-        except TimeoutError:
-            raise RepositorySyncError("repository_sync_timeout", "repository synchronization is still pending; retry the request") from None
+        with self.coverage_store.reader_gate.suspend_for_repository_repair():
+            future = self.request_cycle(cycle_id, required_shas)
+            try:
+                future.result(timeout=120.0)
+            except TimeoutError:
+                raise RepositorySyncError("repository_sync_timeout", "repository synchronization is still pending; retry the request") from None
 
     def shutdown(self):
         """Cancels Git commands, joins the owner, and refuses to release a live group."""
@@ -85,7 +87,12 @@ class RepositorySyncService:
             self._condition.notify_all()
             worker = self._worker
         if worker is not None:
-            worker.join(timeout=20.0)
+            worker.join(timeout=REPOSITORY_SHUTDOWN_SECONDS)
+            critical=getattr(self.finalizer,'critical_work',None)
+            if worker.is_alive() and critical is not None and critical.is_set():
+                # Cancellation only applies to barrier waits. Do not release the
+                # service lease while its own thread still publishes or deletes.
+                worker.join()
         if ((worker is not None and worker.is_alive())
                 or self._synchronizer.has_active_process_group()):
             raise RepositorySyncError("repository_sync_termination_failed", "repository synchronization could not be stopped safely")
@@ -154,6 +161,10 @@ class RepositorySyncService:
 
         cycle = self.coverage_store.get_cycle(cycle_id)
         if self.finalizer is not None:
+            # Archive keepers and cutoff ownership are durable. Resume retirement
+            # even when GitLab is unavailable, before observing the current round.
+            if not required_shas:
+                self._retire_archived_rounds(cycle_id)
             merge_request = self.gitlab_client.fetch(cycle['mr_url'],allow_closed=True)
             if merge_request.project != cycle['project'] or str(merge_request.iid)!=str(cycle['mr_iid']):
                 raise RepositorySyncError('repository_sync_mr_mismatch','MR does not match its Cycle')
@@ -173,11 +184,15 @@ class RepositorySyncService:
                 for owner in self.coverage_store.list_rounds(cycle_id):
                     if owner['lifecycle']=='finalizing':
                         self.finalizer.finalize(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
+                if not required_shas:
+                    self._retire_archived_rounds(cycle_id)
                 return
             # Previously closed blocked rounds keep their own cutoff and task after reopening.
             for owner in self.coverage_store.list_rounds(cycle_id):
                 if owner['lifecycle']=='finalizing':
                     self.finalizer.finalize(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
+            if not required_shas:
+                self._retire_archived_rounds(cycle_id)
             cycle = self.coverage_store.get_cycle(cycle_id)
         if required_shas or self.mark_observer is None:
             merge_request = self._fetch_cycle_mr(cycle)
@@ -186,6 +201,18 @@ class RepositorySyncService:
             merge_request = self._synchronize_with_marks(cycle)
         write_log(self.logger, "repository_synchronized", cycle_id=cycle_id,
                   project=merge_request.project)
+
+    def _retire_archived_rounds(self,cycle_id):
+        """One round failure cannot suppress later rounds or future periodic retries."""
+        for owner in self.coverage_store.list_rounds(cycle_id):
+            if self._cancellation.is_set():
+                return
+            if owner['lifecycle']=='archived':
+                try:
+                    self.finalizer.retire(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
+                except Exception as error:
+                    write_log(self.logger,'mr_retirement_failed',level=logging.WARNING,
+                        cycle_id=cycle_id,round_number=owner['round_number'],reason=getattr(error,'code','mr_retirement_failed'))
 
     def _fetch_cycle_mr(self, cycle):
         """Confirms the fetched MR still matches its registered Cycle."""

@@ -29,9 +29,11 @@ from ioscoverage.storage.reports import CoverageReportError
 from ioscoverage.server.config import *
 from ioscoverage.web.pages.cycles import render_cycle_list_page
 from ioscoverage.web.pages.report import render_coverage_report_page
+from ioscoverage.lifecycle.reader_gate import request_reader
 
 
 class ReportRoutesMixin:
+    @request_reader
     def _handle_cycle_presentation_get(self, cycle_id: str) -> None:
         """Reads latest MR summary or an issued immutable detail under the report boundary."""
 
@@ -74,6 +76,7 @@ class ReportRoutesMixin:
         return MRLineMarkService(self.config.coverage_store,
             self.config.merge_request_coverage_resolver).can_manage(cycle_id,principal)
 
+    @request_reader
     def _handle_mr_line_mark_post(self, cycle_id, principal):
         """Writes an opaque current-MR row action after Web authorization."""
 
@@ -116,6 +119,7 @@ class ReportRoutesMixin:
             )
             return
         self._send_html(HTTPStatus.OK, body)
+    @request_reader
     def _handle_report_get(self, cycle_id: str) -> None:
         """Returns latest summary and server-issued file IDs without local paths."""
 
@@ -131,6 +135,7 @@ class ReportRoutesMixin:
             self._send_report_error(error)
             return
         self._send_json(HTTPStatus.OK, document)
+    @request_reader
     def _handle_report_file_get(self, cycle_id: str, file_id: str) -> None:
         """Returns changed lines selected by an opaque file ID, never a path."""
 

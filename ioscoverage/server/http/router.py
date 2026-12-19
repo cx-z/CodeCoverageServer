@@ -29,6 +29,9 @@ from ioscoverage.server.http.routes.mcp_tokens import MCPTokenRoutesMixin
 from ioscoverage.server.mcp.transport import MCPTransportMixin
 
 
+REQUEST_IO_TIMEOUT_SECONDS = 30.0
+
+
 class ProbeRequestHandler(
     AuthenticationMixin,
     RequestMixin,
@@ -53,6 +56,11 @@ class ProbeRequestHandler(
     BaseHTTPRequestHandler,
 ):
     """Matches stable paths before delegating to resource route mixins."""
+    def setup(self):
+        """Bound idle request reads and response writes without expiring real consumers."""
+        self.request.settimeout(REQUEST_IO_TIMEOUT_SECONDS)
+        super().setup()
+
     @property
     def config(self) -> ProbeConfig:
         """Returns the immutable configuration owned by the HTTP server."""

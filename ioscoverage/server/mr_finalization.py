@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import threading
 from types import SimpleNamespace
 
 from ioscoverage.server.mr_coverage_resolver import MergeRequestCoverageResolver
@@ -19,6 +20,10 @@ class MRFinalizer:
     def __init__(self, store, gitlab, scheduler, runtime_lock, synchronizer, projection_slots=None):
         self.store,self.gitlab,self.scheduler,self.runtime_lock,self.synchronizer=store,gitlab,scheduler,runtime_lock,synchronizer
         self.projection_slots=projection_slots
+        self.critical_work=threading.Event()
+        from ioscoverage.runtime import RuntimePaths
+        from ioscoverage.lifecycle.mr_retirement import MRRoundRetirement
+        self.retirement=MRRoundRetirement(RuntimePaths.from_root(store.data_dir.parent))
 
     def finalize(self, cycle_id, number, *, cancelled=lambda:False, cancellation_event=None):
         """Blocked obligations retain every dependency; no timeout authorizes publication."""
@@ -30,11 +35,13 @@ class MRFinalizer:
         cancelled=lambda: cancellation_event.is_set() or callback()
         if self.runtime_lock is None or self.scheduler is None or cancelled():
             return
+        paused=False
         try:
             if not self.runtime_lock.is_acquired or self.runtime_lock.path != (self.store.data_dir.parent/"state"/"server.lock").resolve():
                 raise CoverageReportError("runtime_lock_not_owned","Runtime ownership is required")
             self.scheduler.pause_and_wait_idle(cancellation_event=cancellation_event)
-            with self.store.maintenance_guard(cancellation_event=cancellation_event):
+            paused=True
+            with self.store.reader_gate.drain(cancellation_event), self.store.maintenance_guard(cancellation_event=cancellation_event), self.retirement.critical_section(self.critical_work):
                 self._finalize_locked(cycle_id,number,cancelled)
         except Exception as error:
             # Only a bounded code is durable; raw upstream/path errors stay private.
@@ -43,7 +50,12 @@ class MRFinalizer:
                 connection.execute("UPDATE cycle_rounds SET blocked_reason=? WHERE cycle_id=? AND round_number=? AND lifecycle='finalizing'",
                     (reason[:128],cycle_id,number))
         finally:
-            self.scheduler.resume()
+            if paused:
+                self.scheduler.resume()
+
+    def retire(self,cycle_id,number,*,cancellation_event=None):
+        """Retry independently from GitLab: archived rounds already have a fixed keeper."""
+        return self.retirement.run_online(cycle_id,number,self.runtime_lock,self.scheduler,self.store,cancellation_event,self.critical_work)
 
     def _finalize_locked(self,cycle_id,number,cancelled):
         owner=self.store.get_round(cycle_id,number)
@@ -52,13 +64,10 @@ class MRFinalizer:
         scoped=self.store.for_round(cycle_id,number)
         state=scoped.analysis_state_store.get_state(cycle_id)
         if state['status'] in ('queued','running'):
+            self.scheduler.notify_persisted(cycle_id)
             raise CoverageReportError('analysis_not_drained','Accepted analysis is not drained')
-        if state['status']=='failed' and not (state['error_stage']=='input_readiness' and
-                state['error_code'] in ('current_build_not_found','current_build_has_no_analyzable_runs')):
-            raise CoverageReportError('analysis_failed','Accepted analysis requires administrator repair')
         with self.store._database() as connection:
-            if connection.execute("SELECT 1 FROM runs WHERE cycle_id=? AND round_number=? AND (state='pending_build' OR analyzable=0 OR COALESCE(error_message,'')!='') LIMIT 1",(cycle_id,number)).fetchone():
-                raise CoverageReportError('pending_input','Accepted input requires exact Build repair')
+            unresolved=[dict(r) for r in connection.execute("SELECT id,build_id,state,analyzable FROM runs WHERE cycle_id=? AND round_number=? AND (state='pending_build' OR analyzable=0 OR COALESCE(error_message,'')!='')",(cycle_id,number))]
             receipts=self.store.input_inventory(connection,cycle_id,number)
         if canonical(receipts)!=owner['cutoff_json']:
             raise CoverageReportError('cutoff_changed','Cutoff inventory differs from accepted input')
@@ -92,8 +101,7 @@ class MRFinalizer:
         reason=observer.reconcile(cycle_id,cycle['project'],cancelled)
         mark_snapshot=marks.snapshot(cycle_id)
         version_key=marks.version_key(observation['page_version'])
-        if reason or any(mark['version']!=version_key or mark['head_sha']!=observation['diff']['head_sha'] for mark in mark_snapshot[1]):
-            raise CoverageReportError('mr_mark_recovery_pending','Annotation recovery must complete before archival')
+        mark_unresolved=bool(reason or any(mark['version']!=version_key or mark['head_sha']!=observation['diff']['head_sha'] for mark in mark_snapshot[1]))
         # A fresh resolver guarantees a complete cold pass using the production decision chain.
         client=SimpleNamespace(project_registry=self.store.project_registry,
             fetch=lambda *a,**k:frozen,fetch_latest_version=lambda *a,**k:{'id':observation['page_version'],'diff':observation['diff']})
@@ -101,10 +109,15 @@ class MRFinalizer:
         resolver=MergeRequestCoverageResolver(client,scoped,scoped.analysis_state_store,reports,observer)
         if self.projection_slots is not None:
             resolver._projection_slots=self.projection_slots
-        view=resolver.resolve_cycle_presentation(cycle_id)
-        snapshot=copy.deepcopy(resolver._cycle_presentation_snapshot(cycle_id,view['page_version'],view['presentation_id']))
-        if snapshot.get('retryable') or view.get('projection') is None:
-            raise CoverageReportError('mr_projection_incomplete','Final MR projection is incomplete')
+        projection_error=None
+        try:
+            view=resolver.resolve_cycle_presentation(cycle_id)
+            snapshot=copy.deepcopy(resolver._cycle_presentation_snapshot(cycle_id,view['page_version'],view['presentation_id']))
+            if snapshot.get('retryable') or view.get('projection') is None:
+                raise CoverageReportError('mr_projection_incomplete','Final MR projection is incomplete')
+        except (CoverageReportError,OSError,ValueError,KeyError,TypeError) as error:
+            projection_error=getattr(error,'code','mr_projection_invalid')
+            view,snapshot=self._unavailable_projection(scoped,cycle,observation,state)
         source_bytes={}
         source_bindings={}
         repository=self.store.project_registry.repository(cycle['project'])
@@ -128,6 +141,10 @@ class MRFinalizer:
             'archived_at':archived_at,'receipts':receipts,'sources':source_bindings,'snapshot':snapshot,
             'marks':{'revision':mark_snapshot[0]['revision'],'version':mark_snapshot[0]['version'],'records':audits},
             'analysis_origin':origin or None,'had_successful_report':bool(origin),
+            'input_outcome':dict(status='coverage_unavailable' if projection_error else 'completed_with_errors' if unresolved or state['status']=='failed' or mark_unresolved else 'complete',
+                projection_error=projection_error,analysis_error=state.get('error_code'),analysis_stage=state.get('error_stage'),
+                unprocessed_inputs=[dict(row,outcome='unprocessed_round_ended') for row in unresolved],
+                annotation_outcome='unresolved_round_ended' if mark_unresolved else 'complete'),
             'view':{**view,'report':view.get('report'),'can_manage_mr_line_marks':False}}
         # No full Build source/file list is copied through the report reference.
         if document['view']['report'] is not None:
@@ -154,6 +171,32 @@ class MRFinalizer:
             connection.execute("UPDATE cycle_rounds SET lifecycle='archived',revision=revision+1,archive_id=?,archived_at=?,blocked_reason=NULL WHERE task_id=?",
                 (archive_id,archived_at,owner['task_id']))
             connection.execute("UPDATE coverage_cycles SET status='archived' WHERE id=? AND current_round=?",(cycle_id,number))
+
+    def _unavailable_projection(self,scoped,cycle,observation,state):
+        """Use the existing fixed-diff projector without failed evidence or invented hits."""
+        from ioscoverage.analysis.mr_presentation import MergeRequestPresentation,counts
+        repository=self.store.project_registry.repository(cycle['project'])
+        snapshot=MergeRequestPresentation(repository,self.store.project_definition(cycle['project']),scoped).project(
+            cycle['id'],observation['diff'],[])
+        if snapshot.get('retryable'):
+            raise CoverageReportError('mr_final_source_unavailable','Final fixed diff/source is unavailable')
+        all_lines=[]
+        for file in snapshot['files']:
+            detail=snapshot['details'][file['file_id']]
+            for line in detail['lines']:
+                line.update(state='unknown',reason='final_coverage_unavailable',coverage_source='none')
+            file.update(counts(detail['lines'],coverage_available=False))
+            all_lines.extend(detail['lines'])
+        snapshot.update(summary={**snapshot['summary'],**counts(all_lines,coverage_available=False)},
+            cycle_id=cycle['id'],round_number=scoped.get_round(cycle['id'])['round_number'],
+            generation=state['completed_generation'],strict_match=False)
+        mr=MergeRequestCoverageResolver._mr_document(SimpleNamespace(gitlab_client=self.gitlab),SimpleNamespace(**observation['merge_request']))
+        view=dict(schema_version=2,status='coverage_unavailable',mr=mr,cycle={'id':cycle['id']},
+            analysis=MergeRequestCoverageResolver._analysis_document(self,state),report=None,
+            page_version=observation['page_version'],presentation_id=None,can_annotate=False,should_poll=False,
+            notice='Final coverage unavailable; failed inputs were not treated as successful coverage.',
+            projection={key:copy.deepcopy(snapshot[key]) for key in ('summary','files','strict_match')})
+        return view,snapshot
 
     @staticmethod
     def observation(merge_request,version):

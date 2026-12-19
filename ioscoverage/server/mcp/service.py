@@ -33,6 +33,16 @@ class CoverageMcpService:
         return self.store.get_cycle(cycle_id)
 
     def call(self, name, arguments):
+        """Direct tool calls share the HTTP consumer boundary, including nested calls."""
+        from ioscoverage.lifecycle.reader_gate import ReaderGateError
+        try:
+            with self.store.reader_gate.read():
+                return self._call(name, arguments)
+        except ReaderGateError as error:
+            return envelope(arguments.get('cycle_id'),'mr_projection',code=error.code,
+                retryable=True,next_action='Retry later')
+
+    def _call(self, name, arguments):
         """Maps safe domain errors into the tool envelope; no raw exception is exposed."""
         source = {'get_capabilities':'capabilities','list_cycles':'cycle_inventory','resolve_mr':'mr_identity',
                   'get_analysis_status':'analysis_state','get_build_run_status':'build_run_inventory'}.get(name,'mr_projection')
@@ -207,6 +217,7 @@ class CoverageMcpService:
             formal={**formal,'summary':pick(formal['summary'],SUMMARY_FIELDS)}
         formal_fields=('generation','updated_at','current_build_id','summary','build_diff','coverage_engine','platform','variant','line_policy')
         return dict(round_number=view.get('round_number',cycle.get('round_number',1)),lifecycle=view.get('lifecycle',cycle.get('lifecycle','active')),
+            retirement_status=view.get('retirement_status','not_eligible'),final_outcome=(view.get('input_outcome') or {}).get('status'),
             archive_id=view.get('archive_id'),archived_at=view.get('archived_at'),archives=self.store.archive_history(cycle_id),
             status=view['status'],platform=definition.platform,coverage_engine=definition.coverage_engine,
             cycle_head_sha=cycle['head_sha'],current_mr_head_sha=current_head,current_head_has_build=matching is not None,
@@ -283,7 +294,7 @@ class CoverageMcpService:
                         else 'different_head_may_supply_historical_evidence' if not row['matches_cycle_head'] else 'eligible')
             stored=self.store.get_build(row['id']) if row['kind']=='build' else self.store.get_run(row['id'])
             if stored.get('round_lifecycle')=='archived':
-                reason='archived_round; analysis inputs retired or awaiting offline retirement'
+                reason='archived_round; retirement='+stored['retirement_state']
                 row['analyzable']=False
             row.update(reason=reason,formal_current_build=row['build_id']==analysis['latest_success_current_build_id'],
                        report_inclusion='not_certified_by_receipt; read file evidence for completed provenance')

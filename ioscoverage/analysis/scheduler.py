@@ -44,6 +44,7 @@ class AnalysisScheduler:
         self._stopping = False
         self._started = False
         self._paused = False
+        self._maintenance_lock = threading.Lock()
         self._running_cycle: Optional[str] = None
         self._worker: Optional[threading.Thread] = None
 
@@ -136,6 +137,17 @@ class AnalysisScheduler:
     ) -> None:
         """Prevents new claims while allowing pre-deletion shutdown cancellation."""
 
+        while not self._maintenance_lock.acquire(timeout=.1):
+            if cancellation_event is not None and cancellation_event.is_set():
+                raise AnalysisSchedulerError('maintenance_wait_cancelled','Maintenance wait cancelled')
+        try:
+            self._pause_and_wait_idle(cancellation_event)
+        except BaseException:
+            self._maintenance_lock.release()
+            raise
+
+    def _pause_and_wait_idle(self, cancellation_event):
+        """The maintenance owner serializes pause/resume pairs across lifecycle writers."""
         with self._condition:
             if self._stopping:
                 raise AnalysisSchedulerError(
@@ -172,6 +184,7 @@ class AnalysisScheduler:
         with self._condition:
             self._paused = False
             self._condition.notify_all()
+        self._maintenance_lock.release()
 
     @property
     def running_cycle(self) -> Optional[str]:

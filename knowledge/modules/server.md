@@ -143,3 +143,18 @@ details enforce current-round ownership for both archives and issued live caches
 including reopening with unchanged refs/version. Cycle/MCP history remains readable.
 Current-round Build registration accepts a separate `round_confirmation` text
 envelope; immutable manifests and SDK Run schemas are unchanged.
+
+Final MR lifecycle is owned by the serial repository worker: startup/periodic
+scans resume existing archive retirement before remote lookup, and newly published
+archives retire in the same sweep. `MRFinalizer` preserves stopped failure audit,
+uses explicit unknown/null when coverage cannot validate, and never invents a
+successful generation. Authorized report/file/projection/mark/extension handlers
+and authenticated MCP tool execution share `RuntimeReaderGate`; account/login,
+health and upload transport parsing do not. Upload/register commit remains guarded
+and rechecks cutoff. Socket I/O has a 30-second idle timeout; five-second reader
+admission/drain deadlines return a retryable busy error or abort maintenance,
+respectively. A drain timeout resumes the scheduler and never bypasses real readers.
+Registered Git repair runs outside the coverage lease. Guarded lifecycle work exposes a thread-safe
+event so shutdown retains ownership until publication/deletion finishes. Archive
+responses and MCP summaries distinguish actual verified retirement from archival.
+Protocol: [final MR archives](../../docs/mr_final_archive.md).

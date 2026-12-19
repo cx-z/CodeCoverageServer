@@ -32,14 +32,24 @@ class MRArchiveReader:
         if extension and self.store.get_round(owner['cycle_id'])['archive_id']!=owner['archive_id']:
             raise CoverageReportError('presentation_expired','The current testing round must be refreshed')
         view=copy.deepcopy(document['view'])
+        retirement=self.store.retirement_status(owner)
+        outcome=document.get('input_outcome',{})
         view.update(status='archived' if document['had_successful_report'] else 'diff_only',
             lifecycle='archived',platform=document['platform'],round_number=owner['round_number'],archive_id=owner['archive_id'],
             archived_at=document['archived_at'],presentation_id=owner['archive_id'],should_poll=False,
             can_annotate=True,can_manage_mr_line_marks=False,report_retired=True,
             analysis_origin=copy.deepcopy(document['analysis_origin']),archives=self.store.archive_history(owner['cycle_id']),
-            notice='Final MR archive (read only). Build reports and analysis inputs have retired.',
+            retirement_status=retirement,input_outcome={key:outcome.get(key) for key in
+                ('status','projection_error','analysis_error','analysis_stage','annotation_outcome')},
+            notice=('Final MR archive (read only). '+('Analysis inputs have retired; remaining data verified.' if retirement=='complete'
+                else 'Analysis input retirement: '+retirement+'.')),
             projection={key:copy.deepcopy(snapshot[key]) for key in ('summary','files','strict_match')})
         view['projection']['updated_at']=snapshot.get('coverage_updated_at')
+        if outcome.get('status')=='coverage_unavailable':
+            view['status']='coverage_unavailable'
+            view['notice']+=' Final coverage unavailable; rows are unknown and coverage percentage is null.'
+        elif outcome.get('status')=='completed_with_errors':
+            view['notice']+=' Accepted work ended with errors; see input outcome audit.'
         if not extension:
             view['report']=None
             view['analysis']['display_status']='archived'

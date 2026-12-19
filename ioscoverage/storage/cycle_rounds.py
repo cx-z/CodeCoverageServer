@@ -53,12 +53,16 @@ class CycleRoundMixin:
         owner=self.get_round(row['cycle_id'],row['round_number'])
         if owner['lifecycle']!='archived':
             return 'not_eligible'
+        if owner['blocked_reason'] and owner['blocked_reason'].startswith('retirement:'):
+            return 'failed'
         with self._database() as connection:
             record=connection.execute('SELECT progress_json,plan_json FROM retirement_records WHERE task_id=?',(owner['task_id'],)).fetchone()
         if record is None:
             return 'pending'
         progress=json.loads(record['progress_json'])
-        return 'complete' if all(progress.get(c['path'],{}).get('stage')=='deleted' for c in json.loads(record['plan_json'])['candidates']) else 'prepared'
+        if not all(progress.get(c['path'],{}).get('stage')=='deleted' for c in json.loads(record['plan_json'])['candidates']):
+            return 'prepared'
+        return 'complete' if progress.get('_verification',{}).get('complete') else 'verification_pending'
 
     @staticmethod
     def input_inventory(connection, cycle_id, number):
@@ -170,4 +174,5 @@ class CycleRoundMixin:
             record = connection.execute('SELECT plan_json FROM retirement_records WHERE task_id=?',(state['task_id'],)).fetchone()
         if record is None:
             return False
-        return any(item['path']==relative_path for item in json.loads(record[0])['candidates'])
+        plan=json.loads(record[0])
+        return any(item['path']==relative_path for item in plan['candidates']+plan.get('missing_inputs',[]))

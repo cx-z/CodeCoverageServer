@@ -174,6 +174,9 @@ class FinalArchiveTests(unittest.TestCase):
         expected=self.resolver.resolve_cycle_presentation(self.cycle)
         owner=self.archive()
         archive=MRArchiveStore(self.paths.analysis_dir).load(owner)
+        with self.assertRaises(CoverageReportError) as expired:
+            self.new_resolver().resolve_cycle_presentation(self.cycle,expected['page_version'],expected['presentation_id'],expected['projection']['files'][0]['file_id'])
+        self.assertEqual(expired.exception.code,'presentation_expired')
         self.assertNotEqual(archive['observation']['diff'],archive['analysis_origin']['build_diff'])
         self.assertEqual(archive['snapshot']['summary'],expected['projection']['summary'])
         self.assertEqual(archive['snapshot']['summary']['marked_unreachable'],1)
@@ -185,7 +188,7 @@ class FinalArchiveTests(unittest.TestCase):
         self.assertFalse(plan['blocked'],plan)
         self.assertGreater(plan['logical_bytes'],0)
         result=cleaner.run(self.cycle,1,apply=True,expected_plan=plan)
-        self.assertTrue(result['completed'])
+        self.assertTrue(result['journal_completed'])
         self.assertFalse(formal.orchestration_directory.exists())
         self.client.error=RuntimeError('offline')
         actual=self.new_resolver().resolve_cycle_presentation(self.cycle)
@@ -199,26 +202,34 @@ class FinalArchiveTests(unittest.TestCase):
         with self.assertRaises(CoverageReportError):
             self.new_resolver().write_cycle_mark(self.cycle,'test-actor',{})
 
-    def test_pending_failure_and_undrained_work_block_without_fallback(self):
+    def test_pending_and_failed_work_end_truthfully_but_queued_work_must_drain(self):
         unknown=str(uuid.uuid4())
         self.upload(unknown)
         self.close()
         self.finalizer.finalize(self.cycle,1)
-        self.assertEqual(self.store.get_round(self.cycle)['blocked_reason'],'pending_input')
+        owner=self.store.get_round(self.cycle)
+        self.assertEqual(owner['lifecycle'],'archived')
+        document=MRArchiveStore(self.paths.analysis_dir).load(owner)
+        self.assertEqual(document['input_outcome']['unprocessed_inputs'][0]['outcome'],'unprocessed_round_ended')
+        self.assertIsNone(document['view']['report'])
         with self.assertRaises(CoverageStoreError) as caught:
             self.upload(unknown)
         self.assertEqual(caught.exception.code,'cycle_round_ended')
-        manifest,files=build_fixture(self.cycle,unknown)
-        manifest.update(git_sha=self.git.a,target_sha_at_build=self.git.base,merge_base_sha=self.git.base)
-        self.store.authorize_pending_build(self.cycle,1,unknown,hashlib.sha256(self.store._canonical_json_bytes(manifest)).hexdigest(),'operator')
-        self.register(unknown)
+        self.setUp()
+        manifest,_,_=self.register()
+        self.upload(manifest['build_id'])
+        self.close()
         self.finalizer.finalize(self.cycle,1)
         self.assertEqual(self.store.get_round(self.cycle)['blocked_reason'],'analysis_not_drained')
         self.states.claim(self.cycle)
         self.states.complete_failure(self.cycle,1,'single_build','real_error','fixture failure')
         self.finalizer.finalize(self.cycle,1)
-        self.assertEqual(self.store.get_round(self.cycle)['blocked_reason'],'analysis_failed')
-        self.assertIsNone(self.store.get_round(self.cycle)['archive_id'])
+        owner=self.store.get_round(self.cycle)
+        self.assertEqual(owner['lifecycle'],'archived')
+        document=MRArchiveStore(self.paths.analysis_dir).load(owner)
+        self.assertEqual(document['input_outcome']['analysis_error'],'real_error')
+        self.assertFalse(document['had_successful_report'])
+        self.assertEqual(self.states.get_state(self.cycle)['status'],'failed')
 
     def test_reopen_requires_fresh_confirmation_and_build_and_keeps_old_cutoff(self):
         manifest,_,_=self.register()
@@ -352,7 +363,7 @@ class FinalArchiveTests(unittest.TestCase):
             self.store.save_run(metadata,hashlib.sha256(b'other').hexdigest(),metadata['run_id']+'.profraw',io.BytesIO(b'other'),1024)
         self.assertEqual(caught.exception.code,'run_id_conflict')
         self.assertEqual(self.states.get_state(self.cycle),before)
-        self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['completed'])
+        self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['journal_completed'])
 
     def test_retirement_resumes_after_each_durable_quarantine_stage(self):
         from ioscoverage.lifecycle.secure_delete import SecureRuntimeDeletion
@@ -377,7 +388,7 @@ class FinalArchiveTests(unittest.TestCase):
                 with patch.object(SecureRuntimeDeletion,'_observe_operation',interrupt):
                     with self.assertRaises(RuntimeCleanupError):
                         cleaner.run(self.cycle,1,apply=True,expected_plan=plan)
-                self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['completed'])
+                self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['journal_completed'])
                 self.assertEqual(self.new_resolver().resolve_cycle_presentation(self.cycle)['lifecycle'],'archived')
 
     def test_lifecycle_change_after_durable_publish_does_not_commit_archive_reference(self):
@@ -464,7 +475,7 @@ class FinalArchiveTests(unittest.TestCase):
         with patch.object(SecureRuntimeDeletion,'_delete_directory',partial):
             with self.assertRaises(RuntimeCleanupError):
                 cleaner.run(self.cycle,1,apply=True,expected_plan=plan)
-        self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['completed'])
+        self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['journal_completed'])
 
     def test_source_branch_deletion_uses_fixed_sha_sync_and_blocks_on_missing_objects(self):
         self.close()
@@ -478,16 +489,17 @@ class FinalArchiveTests(unittest.TestCase):
         self.assertEqual(self.store.get_round(self.cycle)['blocked_reason'],'repository_sync_object_missing')
         self.assertIsNone(self.store.get_round(self.cycle)['archive_id'])
 
-    def test_mark_recovery_failure_blocks_archive_and_preserves_dependencies(self):
+    def test_unresolved_mark_recovery_is_preserved_as_terminal_audit(self):
         manifest,_,_=self.register()
         self.upload(manifest['build_id'])
         self.formal(manifest['build_id'])
         self.close()
         with patch.object(MRMarkObserver,'reconcile',return_value='fixed_source_unavailable'):
             self.finalizer.finalize(self.cycle,1)
-        self.assertEqual(self.store.get_round(self.cycle)['blocked_reason'],'mr_mark_recovery_pending')
-        self.assertTrue((self.paths.data_dir/'cycles'/self.cycle/'builds'/manifest['build_id']/'artifacts').exists())
-        self.assertIsNone(self.store.get_round(self.cycle)['archive_id'])
+        owner=self.store.get_round(self.cycle)
+        self.assertEqual(owner['lifecycle'],'archived')
+        document=MRArchiveStore(self.paths.analysis_dir).load(owner)
+        self.assertEqual(document['input_outcome']['annotation_outcome'],'unresolved_round_ended')
 
     def test_v8_migration_failure_rolls_back_round_schema_and_preserves_receipts(self):
         from tests.round_schema_fixture import remove_round_schema
@@ -673,7 +685,7 @@ class FinalArchiveTests(unittest.TestCase):
         cleaner=MRRoundRetirement(self.paths)
         plan=cleaner.run(self.cycle,1)
         self.assertFalse(plan['blocked'],plan)
-        self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['completed'])
+        self.assertTrue(cleaner.run(self.cycle,1,apply=True,expected_plan=plan)['journal_completed'])
 
     def test_archived_mark_observation_and_recovery_stop_even_when_writer_disabled(self):
         self.archive()
@@ -697,7 +709,7 @@ class FinalArchiveTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT id FROM builds WHERE id=?',(build_id,)).fetchone())
         self.assertEqual((run['round_number'],run['state']),(1,'pending_build'))
         self.finalizer.finalize(self.cycle,old['round_number'])
-        self.assertEqual(self.store.get_round(self.cycle,1)['blocked_reason'],'pending_input')
+        self.assertEqual(self.store.get_round(self.cycle,1)['lifecycle'],'archived')
 
     def test_snapshot_rejects_cross_round_run_build_membership(self):
         from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrationError
@@ -773,6 +785,32 @@ class FinalArchiveTests(unittest.TestCase):
         detail=resolver.resolve_cycle_presentation(self.cycle,self.version,archived['presentation_id'],historical['projection']['files'][0]['file_id'])
         self.assertTrue(detail['lines'])
 
+    def test_extension_rejects_reopening_and_new_version_before_the_background_round_observation(self):
+        manifest,_,_=self.register()
+        self.upload(manifest['build_id'])
+        self.formal(manifest['build_id'])
+        resolver=self.new_resolver()
+        url=self.client.merge_request.web_url
+        live=resolver.resolve_presentation(url,self.version)
+        self.archive()
+        archived=resolver.resolve_presentation(url,self.version)
+        file_id=archived['projection']['files'][0]['file_id']
+        with self.assertRaises(CoverageReportError) as expired:
+            resolver.resolve_presentation(url,self.version,live['presentation_id'],file_id)
+        self.assertEqual(expired.exception.code,'presentation_expired')
+        for change in ('reopened','new_version'):
+            with self.subTest(change=change):
+                self.client.merge_request=replace(self.client.merge_request,state='opened' if change=='reopened' else 'closed')
+                self.version='120' if change=='reopened' else '121'
+                # GitLab can still serve the old selected page at identical refs.
+                self.client.fetch_version_refs=lambda *args:self.diff()
+                for detail in (False,True):
+                    with self.assertRaises(CoverageReportError) as expired:
+                        resolver.resolve_presentation(url,'120',*([archived['presentation_id'],file_id] if detail else []))
+                    self.assertEqual(expired.exception.code,'presentation_expired')
+                self.assertEqual(self.store.get_round(self.cycle)['round_number'],1)
+                self.assertEqual(self.store.get_round(self.cycle)['lifecycle'],'archived')
+
     def test_closed_sync_services_required_shas_before_pending_finalization(self):
         import logging
         from ioscoverage.server.repository_sync import RepositorySyncService
@@ -785,7 +823,7 @@ class FinalArchiveTests(unittest.TestCase):
         with patch.object(service._synchronizer,'synchronize') as sync:
             service._synchronize_cycle(self.cycle,required)
         sync.assert_called_once_with(self.client.merge_request,required_shas=required,fixed_only=True)
-        self.assertEqual(self.store.get_round(self.cycle)['blocked_reason'],'pending_input')
+        self.assertEqual(self.store.get_round(self.cycle)['lifecycle'],'archived')
 
     def test_archive_cold_reads_share_slots_single_flight_and_paged_snapshot(self):
         from concurrent.futures import ThreadPoolExecutor

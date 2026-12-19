@@ -206,3 +206,10 @@ Archived `formal_report` is null; file/line tools accept the issued archive
 presentation ID after reopening. These reads use existing visibility checks and
 require no GitLab/Git/analyzer availability. Archived marks/retries are rejected.
 See [final archive contract](mr_final_archive.md).
+
+Archived `get_coverage_summary` responses include `retirement_status` and
+`final_outcome`. Retirement is automatic; `complete` requires actual remaining-file
+verification. `verification_pending` identifies a legacy all-deleted ledger still
+awaiting scope proof. Coverage-unavailable final archives keep report/ratio null
+and unknown rows; accepted failure audit does not fabricate analysis success.
+Tool calls and HTTP responses drain before archive dependency deletion.

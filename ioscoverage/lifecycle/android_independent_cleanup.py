@@ -107,7 +107,7 @@ class AndroidIndependentCleaner:
                     or (directory/'upload.sha256').read_text().strip() != old['payload_sha256']):
                 raise ValueError('Android original Run changed')
 
-    def _formal_dependencies(self, cycle_id, known, fixed_dependencies, retiring_paths=frozenset()):
+    def _formal_dependencies(self, cycle_id, known, fixed_dependencies, retiring_paths=frozenset(), released_build_ids=frozenset(), retiring_orchestrations=frozenset()):
         """Protect every retained formal/history/recovery input and exact completion SHA.
 
         Protecting all surviving formal results is deliberately stronger than the
@@ -117,6 +117,8 @@ class AndroidIndependentCleaner:
         protected, markers = {}, []
         store = CoverageReportStore(self.paths.analysis_dir,None)
         for directory in sorted((self.paths.analysis_dir/'cycle-coverage'/cycle_id).glob('*/*')):
+            if directory in retiring_paths and directory.parent.name in released_build_ids:
+                continue  # A verified final archive owns this ended formal's display duty.
             sha = directory.name
             complete = store._validate_result_directory(directory,'complete.json','cycle_input_set_sha256',sha)
             inputs = store._load_json(directory/'inputs.json')
@@ -157,6 +159,12 @@ class AndroidIndependentCleaner:
         # A published orchestration is never removed. Validate its exact formal
         # reference; this covers current/previous success and post-rename recovery.
         for directory in sorted((self.paths.analysis_dir/'cycle-latest'/cycle_id).glob('*')):
+            if directory in retiring_orchestrations:
+                continue
+            if released_build_ids:
+                summary=store._load_json(directory/'summary.json')
+                if summary.get('current_build_id') in released_build_ids:
+                    continue
             sha = directory.name
             store._validate_result_directory(directory,'complete.json','orchestration_input_sha256',sha)
             ref = store._load_json(directory/'results.json')['cycle_coverage_result']
@@ -182,6 +190,8 @@ class AndroidIndependentCleaner:
             inputs = store._load_json(path)
             if inputs.get('cycle_id') != cycle_id:
                 continue
+            if inputs.get('build_id') in released_build_ids:
+                continue  # A stopped ended-round attempt has no future recovery consumer.
             if 'fixed_storage' in inputs and inputs.get('independent') is True:
                 from ioscoverage.storage.android_fixed_contract import resolve as resolve_fixed,REFERENCE
                 if (path.parent/REFERENCE).exists():

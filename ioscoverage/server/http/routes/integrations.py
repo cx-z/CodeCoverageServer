@@ -7,11 +7,13 @@ from ioscoverage.integrations.gitlab_mr import GitLabMRClientError
 from ioscoverage.storage.coverage_store import CoverageStoreError
 from ioscoverage.storage.reports import CoverageReportError
 from ioscoverage.server.mr_coverage_resolver import extension_transport
+from ioscoverage.lifecycle.reader_gate import request_reader
 
 
 class IntegrationRoutesMixin:
     """Converts the fixed GitLab MR resolver request into one safe JSON response."""
 
+    @request_reader
     def _handle_gitlab_merge_request_coverage_resolve(self) -> None:
         """Resolves one MR URL without creating data or scheduling analysis."""
 

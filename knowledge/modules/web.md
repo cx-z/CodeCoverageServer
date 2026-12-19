@@ -60,3 +60,8 @@ round archives via `?round_number=N`. It labels archive time separately, suppres
 formal fallback for retired/damaged archives, and uses a 60-second reopening
 refresh instead of normal analysis polling. Full Build source lists are absent
 from final archives.
+
+Coverage-unavailable archives label the final evidence as unverifiable, rather
+than claiming a successful report never existed. Unknown/null results remain
+read only and retain their visible failure notice; ordinary never-tested
+archives keep their separate no-report wording.

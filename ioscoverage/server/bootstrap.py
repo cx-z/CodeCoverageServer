@@ -87,7 +87,7 @@ def create_server(
     diagnostics = None
     if runtime_process_lock is not None and runtime_process_lock.is_acquired:
         recover_stopped_attempts(runtime_paths.analysis_dir)
-        diagnostics = AnalysisDiagnosticRetention(runtime_paths.analysis_dir)
+        diagnostics = AnalysisDiagnosticRetention(runtime_paths.analysis_dir,mutation_guard=coverage_store.maintenance_guard)
     cancel_active_analysis = None
     active_analysis_check = None
     if start_analysis_scheduler and analysis_orchestrator_factory is None:

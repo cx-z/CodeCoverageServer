@@ -145,15 +145,17 @@
       const build = report.report;
       if (report.lifecycle === 'archived') {
         const origin = report.analysis_origin;
+        const unavailable = report.input_outcome?.status === 'coverage_unavailable';
         const android = report.platform === 'android' || origin?.coverage_engine === 'jacoco';
         document.querySelector('h1').textContent = android ? 'Android Final MR Coverage' : 'iOS Final MR Coverage';
         document.title = android ? 'Android MR Archive' : 'iOS MR Archive';
         document.getElementById('build-report-meta').textContent = origin
           ? `Final MR archive · Round ${report.round_number} · Source Build ${origin.current_build_id} · Original formal report retired`
-          : `Final MR archive · Round ${report.round_number} · No successful coverage report was produced`;
+          : `Final MR archive · Round ${report.round_number} · ${unavailable ? 'Final coverage could not be verified' : 'No successful coverage report was produced'}`;
         const evidenceTime = report.projection.updated_at;
         document.getElementById('updated-at').textContent = evidenceTime
-          ? `Coverage evidence updated ${new Date(evidenceTime).toLocaleString('en-US')}` : 'No coverage evidence yet';
+          ? `Coverage evidence updated ${new Date(evidenceTime).toLocaleString('en-US')}`
+          : unavailable ? 'Final coverage evidence could not be verified' : 'No coverage evidence yet';
         return;
       }
       if (!build) {

@@ -62,7 +62,7 @@ DATA={
                                          'page_data_bytes','source_line_bytes','regions_per_line','evidence_bytes_per_line')}),annotation_policy=S)),
     'list_cycles':obj(dict(cycles=array(CYCLE),next_cursor=NS,visibility=S)),
     'resolve_mr':obj(dict(status=S,cycle=nullable(obj(dict(id=S))),mr=MR,page_version=NS,next_action=S)),
-    'get_coverage_summary':obj(dict(round_number=I,lifecycle=S,archive_id=NS,archived_at=NS,archives=array(ARCHIVE),status=S,platform=S,coverage_engine=S,cycle_head_sha=S,current_mr_head_sha=S,
+    'get_coverage_summary':obj(dict(round_number=I,lifecycle=S,retirement_status=S,final_outcome=NS,archive_id=NS,archived_at=NS,archives=array(ARCHIVE),status=S,platform=S,coverage_engine=S,cycle_head_sha=S,current_mr_head_sha=S,
         current_head_has_build=B,current_head_build_id=NS,**IDENTITY,mr=MR,
         projection=nullable(obj(dict(source=S,strict_match=B,summary=SUMMARY,updated_at=NS,denominator=S))),
         formal_report=FORMAL,analysis=ANALYSIS,web_url=S,formal_web_url=S,notice=NS)),

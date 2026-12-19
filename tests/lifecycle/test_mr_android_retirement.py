@@ -53,3 +53,182 @@ class AndroidMRRetirementTests(unittest.TestCase):
         role.write_bytes(b'corrupt')
         with self.assertRaises(Exception):
             self.candidates({directory})
+
+    def test_automatic_shared_formal_keeps_exact_closure_then_last_consumer_releases_it(self):
+        """Use real formal/raw/fixed readers; stopped diagnostic records have no recovery duty."""
+        self.cleaner=MRRoundRetirement(self.f.paths,automatic=True)
+        directory,inputs=self.fixture.publisher.formal(self.f.new)
+        candidates,keepers,retained,blocked=self.candidates([])
+        self.assertFalse(blocked)
+        raw=self.f.new.relative_to(self.f.paths.root).as_posix()
+        entry=next(r for r in retained if r['path']==raw)
+        self.assertEqual(entry['reason'],'shared_formal_consumer')
+        self.assertTrue(entry['consumers'])
+        self.assertNotIn(raw,[p['path'] for p in candidates])
+        # Stopped failed inputs may bind the same exact raw/fixed/history, but no
+        # request or queued task can resume that attempt after the archive switch.
+        failed=self.f.paths.analysis_dir/'.failed'/'stopped-ended-attempt'
+        failed.mkdir(parents=True)
+        (failed/'inputs.json').write_text(json.dumps(inputs))
+        candidates,keepers,retained,blocked=self.candidates({directory})
+        self.assertFalse(blocked)
+        self.assertFalse(keepers)
+        self.assertFalse(retained)
+        self.assertEqual({p['path'] for p in candidates},
+            {p.relative_to(self.f.paths.root).as_posix() for p in (self.f.old,self.f.new,self.fixture.fixed['directory'])})
+
+    def test_automatic_damaged_ended_raw_is_disposable_but_a_surviving_formal_still_rejects_release(self):
+        self.cleaner=MRRoundRetirement(self.f.paths,automatic=True)
+        directory,_=self.fixture.publisher.formal(self.f.new)
+        (self.fixture.fixed['directory']/'source-index.json').write_bytes(b'corrupt')
+        with self.assertRaises(Exception):
+            self.candidates([])
+        candidates,keepers,retained,blocked=self.candidates({directory})
+        self.assertFalse(blocked)
+        self.assertFalse(keepers)
+        self.assertFalse(retained)
+        self.assertEqual({p['path'] for p in candidates},
+            {p.relative_to(self.f.paths.root).as_posix() for p in (self.f.old,self.f.new,self.fixture.fixed['directory'])})
+
+    def test_online_interruption_reopen_new_evidence_preserves_shared_history_until_last_round_ends(self):
+        """Real SQLite/archives, raw/fixed/formal readers and online deletion; fixture receipts only."""
+        self._online_cross_round_recovery(interleaved=False)
+
+    def test_new_round_retires_while_old_journal_waits_for_transient_failure(self):
+        self._online_cross_round_recovery(interleaved=True)
+
+    def _online_cross_round_recovery(self, *, interleaved):
+        """Keep real Android shared closures across both possible retirement orders."""
+        import uuid
+        from dataclasses import replace
+        from unittest.mock import patch
+        from ioscoverage.analysis.android.publication import identity, file_identity, write
+        from ioscoverage.analysis.mr_presentation import counts
+        from ioscoverage.analysis.scheduler import AnalysisScheduler
+        from ioscoverage.lifecycle.runtime_lock import RuntimeProcessLock
+        from ioscoverage.lifecycle.secure_delete import SecureRuntimeDeletion
+        from ioscoverage.projects import ProjectRegistry
+        from ioscoverage.storage.coverage_store import CoverageStore
+        from ioscoverage.storage.cycle_rounds import canonical
+        from ioscoverage.storage.mr_archive import MRArchiveStore, POLICY
+        from tests.analysis import test_mr_presentation as git_fixtures
+        from tests.helpers import project_registry
+
+        git=git_fixtures.MRPresentationTests()
+        git.setUp()
+        self.addCleanup(git.tearDown)
+        definition=replace(project_registry(git.root).projects[0],platform='android',coverage_engine='jacoco',
+            allowed_bundle_ids=(),allowed_application_ids=('fixture',))
+        store=CoverageStore(self.f.paths.database,self.f.paths.data_dir,ProjectRegistry((definition,)),None)
+        cycle=self.f.cycle
+        with store._database() as db:
+            db.execute("INSERT INTO coverage_cycles(id,schema_version,project,mr_iid,mr_url,target_branch,base_sha,head_sha,status,created_at,updated_at) VALUES(?,1,?,'18',?,'main',?,?,'active',?,?)",
+                (cycle,definition.project,'https://git.example.test/mobile/ExampleApp/-/merge_requests/18','b'*40,'a'*40,store._utc_now(),store._utc_now()))
+
+        def insert_build(build,number):
+            manifest=json.loads((self.f.paths.data_dir/'cycles'/cycle/'builds'/build/'manifest.json').read_bytes())
+            with store._database() as db:
+                store._insert_android_build(db,manifest,identity(manifest),canonical(manifest),0,number)
+            return manifest
+
+        insert_build(self.f.build,1)
+        with store._database() as db:
+            for run in self.f.snapshot['runs']:
+                meta=(self.f.paths.data_dir/'cycles'/cycle/'runs'/run['id']/'metadata.json').read_text()
+                db.execute("INSERT INTO runs(id,cycle_id,build_id,schema_version,device_id,process_id,launch_id,captured_at,received_at,metadata_sha256,metadata_json,payload_sha256,payload_size,state,analyzable,round_number) VALUES(?,?,?,2,'fixture','fixture','fixture',?,?,?,?,?,?,'uploaded',1,1)",
+                    (run['id'],cycle,self.f.build,store._utc_now(),store._utc_now(),run['metadata_sha256'],meta,run['payload_sha256'],run['payload_size']))
+        observation=dict(state='merged',page_version='1',diff=dict(base_sha='b'*40,start_sha='b'*40,head_sha='a'*40))
+        def archive(number):
+            owner=store.observe_mr_lifecycle(cycle,observation)
+            document=dict(policy=POLICY,cycle_id=cycle,round_number=number,project=definition.project,platform='android',
+                observation=observation,receipts=json.loads(owner['cutoff_json']),sources={},
+                snapshot=dict(files=[],details={},summary=counts([],coverage_available=False),retryable=False),
+                view=dict(mr=dict(diff=observation['diff']),page_version='1',report=None))
+            digest=MRArchiveStore(self.f.paths.analysis_dir).publish(owner,document,{})
+            with store._database() as db:
+                db.execute("UPDATE cycle_rounds SET lifecycle='archived',archive_id=?,revision=revision+1 WHERE task_id=?",(digest,owner['task_id']))
+            return store.get_round(cycle,number)
+
+        archive(1)
+        current=store.observe_mr_lifecycle(cycle,{**observation,'state':'opened'})
+        old_build=self.f.build
+        old_raw=self.f.new
+        new_build=str(uuid.uuid4())
+        manifest=json.loads((self.f.paths.data_dir/'cycles'/cycle/'builds'/old_build/'manifest.json').read_bytes())
+        manifest['build_id']=new_build
+        directory=self.f.paths.data_dir/'cycles'/cycle/'builds'/new_build
+        directory.mkdir(parents=True)
+        write(directory/'manifest.json',manifest)
+        insert_build(new_build,current['round_number'])
+        new_inputs=json.loads((old_raw/'inputs.json').read_bytes())
+        new_inputs.update(build_id=new_build,manifest_sha256=identity(manifest),
+            runs=[dict(r,id=str(uuid.uuid4()),build_id=new_build) for r in new_inputs['runs']])
+        self.f.build=new_build
+        new_raw=self.f.publish(new_inputs)
+        history=[dict(build_id=old_build,git_sha='a'*40,input_sha=old_raw.name,completion_sha=file_identity(old_raw/'complete.json')['sha256'])]
+        formal,_=self.fixture.publisher.formal(new_raw,history)
+        before=self.fixture.store._load_state(cycle,self.fixture.publisher.state(formal))
+        scheduler=AnalysisScheduler(store.analysis_state_store,lambda:None)
+        cleaner=MRRoundRetirement(self.f.paths)
+        original=SecureRuntimeDeletion._observe_operation
+        interrupted=[]
+        def interrupt(secure,stage):
+            original(secure,stage)
+            if stage=='validated' and not interrupted:
+                interrupted.append(True)
+                raise OSError('stopped old-round deletion')
+        with RuntimeProcessLock(self.f.paths.server_lock) as lease:
+            with patch.object(SecureRuntimeDeletion,'_observe_operation',interrupt):
+                with self.assertRaises(Exception):
+                    cleaner.run_online(cycle,1,lease,scheduler,store)
+            self.assertTrue(interrupted)
+            later={**new_inputs,'engine':{**new_inputs['engine'],'later_publication':True}}
+            later_raw=self.f.publish(later)
+            if interleaved:
+                import logging
+                from ioscoverage.server.mr_finalization import MRFinalizer
+                from ioscoverage.server.repository_sync import RepositorySyncService
+                archive(2)
+                apply=MRRoundRetirement._apply
+                def transient(retirement,plan,progress):
+                    if plan['round_number']==1:
+                        raise OSError('temporary old-round read failure')
+                    return apply(retirement,plan,progress)
+                service=RepositorySyncService(store,None,logging.getLogger('android-cross-round'))
+                service.finalizer=MRFinalizer(store,None,scheduler,lease,None)
+                with patch.object(MRRoundRetirement,'_apply',transient):
+                    service._retire_archived_rounds(cycle)
+                self.assertEqual(store.retirement_status(store.get_round(cycle,2)),'complete')
+                service.finalizer=MRFinalizer(store,None,scheduler,lease,None)
+                for _ in range(2):
+                    service._retire_archived_rounds(cycle)
+                for number in (1,2):
+                    owner=store.get_round(cycle,number)
+                    self.assertEqual(store.retirement_status(owner),'complete',owner['blocked_reason'])
+                    self.assertIsNone(MRArchiveStore(self.f.paths.analysis_dir).load(owner)['view']['report'])
+                self.assertFalse(old_raw.exists())
+                self.assertFalse(self.fixture.fixed['directory'].exists())
+                self.assertFalse(formal.exists())
+                self.assertFalse(later_raw.exists())
+                with store._database() as db:
+                    plans=[json.loads(r[0]) for r in db.execute('SELECT plan_json FROM retirement_records')]
+                    progress=[json.loads(r[0]) for r in db.execute('SELECT progress_json FROM retirement_records')]
+                claimed=[c['path'] for plan in plans for c in plan['candidates']]
+                self.assertEqual(len(claimed),len(set(claimed)))
+                self.assertTrue(all(p['_verification']['categories_bytes']['shared']==0 for p in progress))
+                return
+            result=MRRoundRetirement(self.f.paths).run_online(cycle,1,lease,scheduler,store)
+            self.assertTrue(result['verification']['complete'])
+            self.assertGreater(result['verification']['categories_bytes']['shared'],0)
+            self.assertTrue(old_raw.exists())
+            self.assertTrue(later_raw.exists())
+            self.assertEqual(self.fixture.store._load_state(cycle,self.fixture.publisher.state(formal)),before)
+            archive(2)
+            MRRoundRetirement(self.f.paths).run_online(cycle,2,lease,scheduler,store)
+            result=MRRoundRetirement(self.f.paths).run_online(cycle,1,lease,scheduler,store)
+            self.assertTrue(result['verification']['complete'])
+            self.assertEqual(result['verification']['categories_bytes']['shared'],0)
+        self.assertFalse(old_raw.exists())
+        self.assertFalse(self.fixture.fixed['directory'].exists())
+        self.assertFalse(formal.exists())
+        self.assertFalse(later_raw.exists())

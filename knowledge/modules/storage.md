@@ -266,3 +266,26 @@ reject Run/Build ownership mismatches rather than importing or omitting them.
 `storage/mr_archive.py` owns self-contained final MR publication and full physical/
 semantic cold reads. It follows no old analysis, Git or network dependencies.
 Precise registration, replay and rollback contract: [final archives](../../docs/mr_final_archive.md).
+
+Retirement status is a separate verified scope outcome. `retirement_records`
+keeps exact candidate/quarantine progress, original input unavailability, bounded
+stopped-attempt audit and post-deletion classification. A `/1` all-deleted ledger
+is `verification_pending` until the normal service re-inventories actual files.
+Only an empty residual set with validated archive/receipt/shared keepers yields
+`complete`; failure never rewrites accepted identity or coverage success.
+`CoverageStore.reader_gate` is shared across round facades and request consumers;
+maintenance drains it before taking the mutation guard.
+
+Temporary upload manifests do not establish a foreign consumer merely by naming
+an unregistered Build. The round inventory rebinds other-owner claims to persisted
+Build/Cycle membership; residual verification also enumerates physical scratch
+entries independently of candidate selection. Unknown surviving bytes cannot
+produce complete. Resuming old journals ignores unrelated newer-round evidence
+pointers while retaining exact candidate/keeper and shared-consumer proofs.
+New journals reject candidate namespace overlap with durable peer claims.
+Registered formal/orchestration membership remains round-scoped after closure.
+`mr_retirement_claims.py` reconciles a legitimately retired foreign keeper or an
+old duplicate candidate only against the peer's exact identity and deleted stage,
+absent quarantine, fully validated archive, revision and cutoff receipts; the
+small `_peer_deletions` audit survives re-inventory. Missing paths alone never
+release a keeper or acknowledge deletion. No schema migration is involved.

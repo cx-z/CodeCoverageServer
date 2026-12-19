@@ -28,6 +28,8 @@ class ProbeHTTPServer(ThreadingHTTPServer):
         self.mcp_metrics = MCPMetrics()
         self.mcp_request_slots = threading.BoundedSemaphore(8)
         self.config = config
+        from ioscoverage.lifecycle.reader_gate import RuntimeReaderGate
+        self.reader_gate = getattr(getattr(config,'coverage_store',None),'reader_gate',None) or RuntimeReaderGate()
         self._diagnostic_retention = diagnostic_retention
         self._termination_requested = termination_requested or (lambda: False)
         super().__init__(server_address, ProbeRequestHandler)

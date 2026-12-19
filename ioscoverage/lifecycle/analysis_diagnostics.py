@@ -7,7 +7,7 @@ import re
 import stat
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -215,7 +215,8 @@ def _remove_tree(parent, name):
 class AnalysisDiagnosticRetention:
     """Expires closed attachments without pausing the scheduler."""
 
-    def __init__(self, analysis_root: Path, *, clock=time.time):
+    def __init__(self, analysis_root: Path, *, clock=time.time, mutation_guard=nullcontext):
+        self._mutation_guard=mutation_guard
         self.analysis_root = analysis_root
         self.clock = clock
         self._pending = {}
@@ -253,9 +254,10 @@ class AnalysisDiagnosticRetention:
 
     def maintain(self) -> float:
         """Retries parent-owned work, relocates recorded work and then expires attachments."""
-        self._retry_pending()
-        recover_stopped_attempts(self.analysis_root, recorded_only=True)
-        return self.expire()
+        with self._mutation_guard():
+            self._retry_pending()
+            recover_stopped_attempts(self.analysis_root, recorded_only=True)
+            return self.expire()
 
     def start(self) -> None:
         self._thread.start()

@@ -242,10 +242,25 @@ a retryable failed mutation.
 ## Final archived MR branch
 
 `server/mr_finalization.py` invokes a fresh existing resolver/projector only after
-cutoff obligations drain and annotation cursors reach the final version. Complete
+accepted execution drains. Stopped unprocessable input and unresolved annotation
+cursors receive terminal audit. A verified final projection preserves existing
+row semantics; unverifiable coverage uses complete fixed-diff/source unknown rows
+and null percentage with an explicit unavailable outcome. Complete
 source/rows/marks are published and fully read back before SQLite switches to
 archived. `server/mr_archive_reader.py` supplies Cycle/MCP cold reads, history
 round links and extension adaptation. Formal report/file and Android full-source
 reads return explicit `report_retired`; archive errors do not authorize fallback.
 Extension still verifies the live latest version and row three-ref identities.
 Archive views do not issue annotation writes. [Contract](../../docs/mr_final_archive.md).
+
+Archive notices and MCP summaries expose actual `retirement_status` and final
+outcome; archived alone does not imply input deletion. Authorized HTTP coverage handlers hold a shared reader lease through their
+response; MCP holds it while materializing authenticated tool results, so automatic retirement waits
+for old formal/file/tool readers before releasing their dependencies.
+
+Archived extension summary/detail reads verify the remote MR is still ended and
+its latest diff version still equals the archive, before the periodic observer
+has necessarily updated local round state. Reopening/version drift fails closed.
+Previously issued live file identities expire on local archival; Cycle details
+must also present the archive's identity and cannot receive a summary in place
+of a stale file response.

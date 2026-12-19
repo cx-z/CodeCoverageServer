@@ -196,26 +196,71 @@ The versioned facts under `analysis/mr-line-state` are independent of original e
 
 Run the isolated acceptance in [MR evidence retirement](../../docs/mr_line_state.md) before treating a candidate as retired. Temporarily quarantine the exact candidate in a disposable runtime, restart the reader, compare the row decisions, summaries, measurement eligibility and source restoration, then restore it to audit dependencies through the engine's existing dry-run. Formal and analysis dependency protection still governs any subsequent apply.
 
-## Explicit final MR retirement
+## Automatic final MR retirement
 
-`cleanup_runtime_data.py --mr-round CYCLE ROUND --plan FILE` is a separate
-offline exact-plan branch in `lifecycle/mr_retirement.py`. It never joins startup/
-periodic deletion. Apply requires stopped/drained readers and continuous runtime
-lock ownership. A fully verified MR archive takes over display responsibility;
-only then can whole old formal/independent/retained trees and exact original
-payload/artifact files become candidates. Android reuses the existing full
-formal/history/recovery proof and protects shared fixed consumers. Unknown or
-unresolved dependencies retain the round. A SQLite ledger and the optional
-`SecureRuntimeDeletion` operation observer record quarantine names and per-item
-progress for exact reapplication after interruption. Every resume rechecks the
-same legacy/managed failed-input and staging recovery boundaries as planning,
-including the identities of bounded audit diagnostic keepers, while retaining the
-original reviewed candidates. A new consumer stops further isolation/deletion.
-Original metadata/receipts,
-archives, Git and backups remain. [Operational contract](../../docs/mr_final_archive.md).
+The serial repository worker invokes `MRRoundRetirement.run_online` after archive
+publication and on startup/periodic sweeps for existing archives, before GitLab
+observation. It is separate from ordinary LLVM/A07 compaction and does not need
+an offline apply. Existing `/1` ledgers resume exactly, then the automatic `/2`
+inventory adds omitted attempts and checks actual residual files.
 
-Ordinary LLVM snapshots normalize per-round task identities back to their owning
-Cycle and keep all non-active round generations protected. They do not treat an
-older archived task as the new round's latest success or automatically expand
-final-round retirement. A07 also skips an archived current Cycle; mixed earlier
-formal/recovery closure remains conservative until explicit retirement.
+The service runtime lease, serialized scheduler pause/idle proof, shared
+`RuntimeReaderGate` drain and storage mutation guard enclose planning through
+post-deletion verification. Authorized coverage handlers lease their result read
+through HTTP response; MCP leases authenticated tool execution after parsing.
+Login/health/account and upload parsing do not lease old analysis. I/O idle timeout
+is 30 seconds; reader admission/drain waits are bounded to five seconds. A failed
+drain aborts the attempt before deletion and resumes admission/scheduling, without
+expiring any actual consumer. Android diagnostic expiry takes the same mutation guard; repository Git
+mutations share the serial worker. `mr_round_inventory.py` resolves finite namespace
+ownership from Build/Cycle identities and distinguishes known other-owner attempts,
+stopped owned attempts, unpublished orphan staging and unresolved failed data.
+No age or archived flag alone authorizes deletion. Cycle-only/orphan release across
+rounds requires every owning archive to fully validate.
+
+The existing secure deleter journals exact identities/quarantine transitions and
+rechecks archives, surviving shared consumers and small receipt files after
+isolation. Ended stopped failures keep bounded audit, not a future recovery duty.
+Android surviving formal/history/current/recovery edges retain their exact raw/fixed
+closure and consumer proof. Periodic reproof releases it after its last consumer.
+Unknown failed ownership or drift is a visible failure, not a whole-round blanket
+retention policy. Archive/source reads survive retirement failures.
+
+An independent inventory of actual remaining files must contain only the final
+archive, receipt metadata or proved shared closure. Only that proof sets
+`retirement_status=complete`; deleted candidates without it are
+`verification_pending`. Interrupted journals, including old offline journals, are
+resumed automatically before re-inventory. Deleted tree detail compacts to hashes;
+no production data, backups or one-off acceptance records belong in knowledge.
+The legacy exact offline CLI remains an optional repair interface. Protocol and
+failure boundaries: [final archive contract](../../docs/mr_final_archive.md).
+
+Ordinary LLVM cleanup still protects non-active round generations and never treats
+an archived task as a reopened round's success. Automatic final-round retirement
+owns release of those duties; live cleanup policy is unchanged.
+
+`MRFinalizer.critical_work` is a thread-safe event owned by the guarded lifecycle
+section. Repository shutdown cancels waits, but joins an entered publication/
+retirement section beyond its ordinary Git-worker timeout. It cannot abandon
+that thread and let the parent release `server.lock` during deletion.
+
+Other-owner exclusion requires persisted Build/Cycle identity, not absence from
+the retiring Build set. A separate physical scratch enumeration in the residual
+pass catches omitted upload staging, including manifests written before Build
+registration. Journal namespace drift is round-scoped for evidence pointers and
+failed attempts; unrelated reopened-round publications coexist with recovery.
+Surviving Android history retains its fixed keeper even after all redundant raw
+objects have already been deleted. The last consumer ending releases that closure
+on the owning round's next background pass.
+
+`mr_retirement_claims.py` checks candidate namespace overlap against durable peer
+journals before a new journal is admitted. Registered formal/orchestration trees
+remain round-scoped even when all rounds are archived; Android does not release
+other registered Builds merely because their rounds ended. An old journal's
+missing foreign formal/orchestration keeper, or a candidate already deleted by a
+legacy overlapping peer journal, requires exact candidate identity, durable
+deleted/no-isolated-material proof and full peer archive/lifecycle/cutoff reproof.
+The bounded `_peer_deletions` audit records that release. No absence-only waiver
+applies to archives, arbitrary keepers, recreated names or damaged peer archives.
+The scan can finish a later round while an earlier one transiently fails, then
+resume the earlier journal without changing its original candidate identities.

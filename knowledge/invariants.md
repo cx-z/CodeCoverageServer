@@ -176,17 +176,38 @@ Class-table canonical raw shares only the complete typed `(class_name,class_id,c
 
 ## Ended MR lifecycle
 
-- Closed and merged observations durably close new input intake; successful prior
-  receipts remain analysis obligations. Pending input, real failure or unresolved
-  marks cannot be ignored by timeout or latest-success fallback.
-- Final MR archives, not copies of formal Build reports, own historical display.
-  Publish/fsync/full readback precedes the archive-reference transaction.
-- Reopening creates a new isolated round in the same Cycle and requires a new
-  explicitly confirmed Build; no old hits, marks or formal success are inherited.
-- Archived exact replay verifies original uploaded bytes and acknowledges only
-  the original receipt; it never schedules or restores retired payloads. Missing
-  bytes require exact prepared retirement evidence, not merely archived status.
-- New final-round retirement is offline and exact-plan-only. Runtime ownership,
-  archive keeper and candidate identities, full Android closure and durable
-  quarantine progress remain mandatory. No Git/backup/archive deletion or old
-  analysis reconstruction is promised. See `docs/mr_final_archive.md`.
+- Closed and merged durably close intake. Accepted queued/running work drains;
+  stopped failures, quarantined and unprocessable inputs end with truthful audit,
+  never a fabricated successful generation or permanent historical recovery duty.
+- The final MR archive owns historical display. The existing resolver's complete
+  view is preserved when verified. Unverifiable coverage becomes explicit final
+  unknown/null over a complete fixed diff/source, never an old-formal substitute.
+  Missing final Git/source or unverified refs still prevent safe publication.
+- Publish/fsync/full per-file readback precedes the archive-reference transaction;
+  only a verified self-contained archive can release old analysis dependencies.
+- Reopening creates an isolated round in the same Cycle, requiring a new confirmed
+  Build; old hits, marks, queues, caches and success do not carry forward.
+- Exact replay validates original uploaded content and acknowledges only its
+  receipt. It never schedules analysis or restores retired payloads. Missing
+  bytes require exact retirement/unavailability audit, not an archived flag.
+- Normal background scans automatically resume archive retirement, independent
+  of remote GitLab availability for already archived rounds. Runtime ownership,
+  serialized scheduler idle, actual coverage-consumer drain and mutation exclusion precede
+  exact journaled quarantine/deletion. Surviving shared consumers retain validated
+  closure and are rechecked until their last consumer releases it.
+- Completion requires actual residual-scope verification, not just an all-deleted
+  candidate journal. Errors are visible and retried; drift/keeper damage preserves
+  remaining data. Source archives, backups and unrelated active data are never
+  candidates. Contract: `docs/mr_final_archive.md`.
+- Registered outputs keep their round ownership after every round is archived.
+  New retirement journals cannot duplicate peer candidate authority. Missing
+  foreign formal/orchestration keepers or legacy duplicate candidates require an
+  exact durable peer deletion plus renewed archive/lifecycle/cutoff proof; absence
+  alone never relaxes keeper or candidate validation.
+
+Reader admission/drain deadlines cannot authorize destructive progress past live
+consumers: drain expiry aborts maintenance and restores scheduling/admission.
+Login/health/transport parsing are outside the coverage reader gate; socket I/O
+has a finite idle timeout. Excluding other-owner scratch requires durable identity
+proof, and unrelated reopened-round publications must not invalidate an old exact
+retirement journal.

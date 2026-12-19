@@ -52,6 +52,8 @@ class CoverageStore(
         self.artifact_validator = artifact_validator
         self.retained_evidence_store = retained_evidence_store
         self._mutation_lock = threading.RLock()
+        from ioscoverage.lifecycle.reader_gate import RuntimeReaderGate
+        self.reader_gate = RuntimeReaderGate()
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_schema()
         self._bind_project_platforms()

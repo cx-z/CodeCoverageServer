@@ -37,3 +37,10 @@ boundary. Snapshots filter Build/Run ownership before platform dispatch. Current
 round report state starts empty on reopening, while old cutoff tasks can drain
 or be explicitly repaired. Archived rounds cannot be claimed/retried. Ordinary
 input notification also wakes accepted older-round pending promotions.
+
+During final MR closing, a queued durable generation is re-notified without
+incrementing it; a lost HTTP wake-up cannot strand accepted work. Scheduler
+maintenance owners serialize pause/resume pairs across ordinary cleanup, final
+publication and retirement. Stopped failures remain failed and enter terminal
+archive audit rather than being converted into analysis success or a permanent
+recovery consumer. A reopened round retains its own queue/task identity.

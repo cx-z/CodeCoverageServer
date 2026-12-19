@@ -94,7 +94,7 @@ class MergeRequestCoverageResolver:
         status, mr_document, cycle = self._lookup_mr(mr_url)
         return self._resolve_report(status, mr_document, cycle, for_presentation=for_presentation)
 
-    def _lookup_mr(self, mr_url):
+    def _lookup_mr(self, mr_url, *, include_state=False):
         """Resolves trusted live MR refs and the matching Cycle before report discovery."""
 
         normalized = normalize_mr_url(mr_url, self.gitlab_client.project_registry)
@@ -103,10 +103,12 @@ class MergeRequestCoverageResolver:
         except GitLabMRClientError as error:
             if error.code not in PRODUCT_GITLAB_STATUSES:
                 raise
-            return error.code, self._normalized_mr_document(normalized), None
+            result=(error.code, self._normalized_mr_document(normalized), None)
+            return (*result,None) if include_state else result
         document = self._mr_document(merge_request)
         cycle = self.coverage_store.find_cycle_by_merge_request(merge_request.project, merge_request.iid)
-        return ("cycle_not_found" if cycle is None else None), document, cycle
+        result=(("cycle_not_found" if cycle is None else None), document, cycle)
+        return (*result,merge_request.state) if include_state else result
 
     def _resolve_report(self, status, mr_document, cycle, *, for_presentation, cycle_web=False):
         """Combines the lookup result with the latest successful formal report."""
@@ -186,6 +188,8 @@ class MergeRequestCoverageResolver:
                 return reader.detail(cycle_id,page_version,presentation_id,file_id)
             owner=self.coverage_store.get_round(cycle_id,round_number)
             if owner['lifecycle']=='archived':
+                if file_id is not None:
+                    raise CoverageReportError('presentation_expired','Refresh the final archive file identity')
                 return reader.view(owner)
             if round_number is not None and round_number != cycle['round_number']:
                 raise CoverageReportError('round_not_archived','This previous round is still blocked; its archive is not yet available')
@@ -417,8 +421,10 @@ class MergeRequestCoverageResolver:
             if reader is not None:
                 cycle=self.coverage_store.find_cycle_by_merge_request(normalized.project.project,normalized.iid)
                 if cycle is not None and any(r['archive_id']==presentation_id for r in self.coverage_store.list_rounds(cycle['id'])):
-                    _,mr,_=self._lookup_mr(mr_url)
+                    _,mr,_,live_state=self._lookup_mr(mr_url,include_state=True)
                     document,snapshot=reader.snapshot(cycle['id'],page_version,presentation_id,extension=extension)
+                    if extension:
+                        self._require_archive_version(mr_url,live_state,document['observation']['page_version'],document['observation']['diff'])
                     if extension and (self.gitlab_client.fetch_version_refs(mr_url,page_version)!=mr['diff'] or mr['diff']!=document['observation']['diff']):
                         raise CoverageReportError('page_version_unverified','GitLab page does not match final MR archive')
                     detail=reader.detail_from_snapshot(document,snapshot,page_version,presentation_id,file_id,extension=extension)
@@ -433,7 +439,7 @@ class MergeRequestCoverageResolver:
                 raise CoverageReportError("presentation_expired", "MR presentation must be refreshed")
             if extension and hasattr(self.coverage_store,'get_round'):
                 current=self.coverage_store.get_round(snapshot['cycle_id'])
-                if snapshot.get('round_number',1)!=current['round_number']:
+                if current['lifecycle']=='archived' or snapshot.get('round_number',1)!=current['round_number']:
                     raise CoverageReportError('presentation_expired','The current testing round must be refreshed')
             detail = {"schema_version": 2, "presentation_id": presentation_id, "page_version": page_version,
                       "cycle_id": snapshot["cycle_id"], "mr_iid": scope[1], "generation": snapshot["generation"],
@@ -446,11 +452,12 @@ class MergeRequestCoverageResolver:
         # Archive reads on GitLab still require live page/version/three-ref verification.
         reader=self._archive_reader()
         if reader is not None:
-            _,mr,cycle=self._lookup_mr(mr_url)
+            _,mr,cycle,live_state=self._lookup_mr(mr_url,include_state=True)
             if cycle is not None:
                 owner=self.coverage_store.get_round(cycle['id'])
                 if owner['lifecycle']=='archived':
                     view=reader.view(owner,extension=True)
+                    self._require_archive_version(mr_url,live_state,view['page_version'],view['mr']['diff'])
                     refs=self.gitlab_client.fetch_version_refs(mr_url,page_version)
                     if refs!=mr['diff'] or mr['diff']!=view['mr']['diff'] or page_version!=view['page_version']:
                         raise CoverageReportError('page_version_unverified','GitLab page does not match final MR archive')
@@ -466,6 +473,12 @@ class MergeRequestCoverageResolver:
             # These are request-owned copies; retain the Cycle ratio in the immutable cache.
             self._extension_categories(projection)
         return result
+
+    def _require_archive_version(self,mr_url,state,page_version,diff):
+        """Fail closed before the background observer catches reopening or a new ended version."""
+        latest=self.gitlab_client.fetch_latest_version(mr_url)
+        if state not in ('closed','merged') or latest['id']!=page_version or latest['diff']!=diff:
+            raise CoverageReportError('presentation_expired','The ended MR changed; refresh the current testing round')
 
     @staticmethod
     def _extension_categories(projection):

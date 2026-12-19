@@ -32,3 +32,26 @@ scheduler-idle and storage mutation-guard waits, allowing repository shutdown to
 join before analysis shutdown. Reopened MRs create a new round; previously blocked cutoff rounds keep
 independent work and finalization. Network/ref failures block rather than
 substituting the last formal report.
+
+## Ended round lifecycle owner
+
+The serial worker resumes archived rounds' retirement before remote MR lookup,
+then discovers closed/merged cutoffs, finalizes drained work and retires newly
+published archives in the same sweep. Each round's retirement failure is isolated
+and retried on the next sweep, including after restart or while GitLab is down.
+Reopened rounds keep distinct task/Build ownership. HTTP repair still obtains
+only registered required SHAs; it cannot reopen ended input intake.
+
+A Build request waiting for `ensure_cycle` temporarily suspends its reader lease:
+no old analysis access occurs during that wait. Required-SHA requests take queue
+priority and defer retirement to the ordinary sweep. The request reacquires the
+lease before retrying registration, which rechecks cutoff/round at commit. This
+prevents a request from waiting on the serial worker while that worker drains
+the same request.
+
+HTTP Build repair is no longer inside a blanket request lease; registration still
+rechecks cutoff on retry. Direct callers already holding a coverage lease may use
+the existing temporary suspension, whose reacquisition is bounded and cannot grant
+access during a destructive window. Old-round retirement namespace checks include
+only owned Build pointers/attempts, so new-round publication alone cannot strand
+an interrupted journal. Shared dependency closure is freshly checked on resume.

@@ -114,7 +114,7 @@ class SecureRuntimeDeletion:
             os.close(parent)
 
     def delete_file(
-        self, relative_path: Path, expected_size: int, expected_sha256: str, *, retained_trees=()
+        self, relative_path: Path, expected_size: int, expected_sha256: str, *, retained_trees=(), retained_files=()
     ) -> None:
         """Moves one name into private quarantine, then verifies and deletes that object."""
 
@@ -125,6 +125,8 @@ class SecureRuntimeDeletion:
         )
         for dependency in retained_trees:
             self.verify_tree(*dependency)
+        for dependency in retained_files:
+            self.verify_file(*dependency)
         self._observe_operation('validated')
         try:
             os.unlink(quarantined_name, dir_fd=quarantine)
@@ -139,6 +141,7 @@ class SecureRuntimeDeletion:
         self, relative_path: Path, expected_entries: Sequence[TreeEntry], *,
         retained_tree: Optional[Tuple[Path, Sequence[TreeEntry]]] = None,
         retained_trees: Sequence[Tuple[Path, Sequence[TreeEntry]]] = (),
+        retained_files=(),
     ) -> None:
         """Isolates, verifies an optional keeper and the candidate, then removes it.
 
@@ -153,6 +156,8 @@ class SecureRuntimeDeletion:
             self.verify_tree(*retained_tree)
         for dependency in retained_trees:
             self.verify_tree(*dependency)
+        for dependency in retained_files:
+            self.verify_file(*dependency)
         self._verify_tree_entry(quarantine, quarantined_name, expected_entries)
         self._observe_operation("validated")
         self._delete_directory(quarantine, quarantined_name)

@@ -1,4 +1,4 @@
-# Final MR archives and offline retirement
+# Final MR archives and automatic retirement
 
 Closed and merged MRs end a testing round. The serial registered-repository worker
 records a durable input cutoff before fetching fixed objects. Receipt commits and
@@ -30,16 +30,26 @@ GitLab. Different versions or reopening observed later create a new round.
 Scheduler-idle and mutation-guard waits receive repository-worker cancellation,
 so shutdown can stop that owner before cancelling the analysis worker.
 
-Pending Builds, real analysis failures, unresolved annotations, invalid evidence,
-unavailable fixed Git/source, and retryable projections block archival and retain
-dependencies. A producer-certified `input_readiness` outcome after a complete
-independent pass is the existing missing-input exception. When the final head or
-latest current Build differs from the last formal selection, the finalizer first
-queues `mr_finalizing` through the existing scheduler to certify that final input
-selection; it cannot infer readiness from an old success. No timeout, last-success
-fallback or force-complete operation bypasses obligations. A never-tested MR can
-archive its existing diff-only view: report and percentage stay null and measurable
-stays zero. Independent evidence alone does not invent a formal success.
+Accepted queued/running generations must drain through the existing scheduler and
+process-group boundary. A stopped historical failure is not a live recovery
+consumer. Pending unknown-Build receipts, quarantined/unanalyzable inputs and
+stopped failures receive `unprocessed_round_ended`/error audit in the final
+archive; original receipts and analysis failure/success records are not rewritten.
+There is no timeout-based success or forced successful generation. A succeeded
+selection that no longer matches the final head first queues the existing final
+readiness pass. A never-tested MR keeps its ordinary diff-only/null ratio.
+
+The finalizer first attempts the complete existing MR resolver/projection. A
+verifiable view keeps all row/provenance/partial/mark semantics with an error audit.
+If coverage evidence or the projection cannot validate, the existing fixed-diff
+projector supplies the exact final file/line inventory and source, all rows become
+`unknown`, report and percentage remain null, and the archive explicitly records
+`coverage_unavailable`. It never presents an older formal report as the final MR.
+Unresolved annotation cursors stay in the audit and do not acquire unproven final
+locations or start tracking in a reopened round. Missing final fixed Git/source,
+unverified remote refs, archive publication/readback failure and live processes
+still prevent publication and are retried with a visible bounded failure code:
+the final file/line inventory cannot be invented.
 
 ## Reading
 
@@ -64,7 +74,10 @@ stays zero. Independent evidence alone does not invent a formal success.
   MR archive. Every extension archive request revalidates the live MR, page version and
   all three refs. Existing DOM row identity checks remain mandatory. Network or
   version uncertainty fails closed; independent Cycle archive reading is offline.
-  Extension summaries/details only authorize the current round. Reopening expires
+  Extension summaries/details only authorize the current round. Remote reopening or
+a newer ended diff version rejects archived summaries/details even before the
+background observer advances the local round. Issued live details also expire
+when their local round becomes archived. Reopening expires
   both historical archive details and previously issued live detail identities,
   even when GitLab page version and all three refs remain identical.
 
@@ -122,48 +135,128 @@ never requires a surviving source branch.
 There is no generic ignore/abandon/force-archive command. Startup recovers queued
 round tasks; archived tasks cannot be retried.
 
-## Offline retirement
+## Automatic retirement
 
-Retirement is explicit and separate from automatic LLVM/A07 cleanup. Stop the
-service and drain HTTP/MCP readers before apply. Keep the audit plan outside the
-runtime root:
+Normal `RepositorySyncService` startup and periodic sweeps (default 60 seconds)
+resume every archived round before remote GitLab observation, and retire newly
+published archives in that same sweep. GitLab unavailability does not prevent
+already archived rounds from retiring. Reopening and an older blocked retirement
+have distinct task/Build ownership. No per-round authorization or offline command
+is needed. `--disable-mr-finalization` deliberately pauses both lifecycle writers.
 
-```sh
-python3 cleanup_runtime_data.py --mr-round CYCLE_UUID ROUND --plan /private/plan.json
-python3 cleanup_runtime_data.py --mr-round CYCLE_UUID ROUND --plan /private/plan.json --apply
-```
+`MRRoundRetirement.run_online` verifies the service runtime lease, serializes its
+scheduler maintenance owner, pauses claims and proves the analysis process group
+idle, drains started HTTP/MCP requests, then takes the storage mutation guard.
+Only authorized coverage report, file, MR projection/mark and extension handlers
+hold an HTTP reader lease through their response. MCP acquires its lease inside
+the authenticated tool call, after transport/body parsing, and releases it after
+materializing the result. Login, health, account administration, idle sockets and
+upload-body parsing do not consume this gate. Upload/register mutation still uses
+the storage guard and rechecks the durable cutoff at commit; a request cannot
+publish new closed-round data after waiting for maintenance. Registered Git repair
+runs outside a coverage lease, and the retry rechecks intake at registration.
 
-Dry-run reads without migration or runtime writes. Apply owns `RuntimeProcessLock`
-from replanning through deletion and requires exact plan equality. It verifies the
-archive keeper and complete candidate trees, prepares a durable ledger before
-invalidating old independent discovery, then uses `SecureRuntimeDeletion` to
-quarantine and verify each exact file/tree before deleting. The journal records
-original and quarantine names plus isolating/isolated/validated/deleted progress.
-Reapply the **same** reviewed plan after interruption before restarting ordinary
-writers. New reference/recovery objects or queued analysis conservatively block
-resume and retain the remaining data. Each resume repeats the planning checks for
-legacy failed inputs, managed failed/staging attachments and certified diagnostic
-keepers; it preserves the original reviewed candidate identities. Only a journaled validated
-partial tree can resume using its remaining exact subset. Drift, recreated names,
-unknown missing bytes, symlinks or damaged keepers stop deletion and preserve
-quarantine. Unexpected empty quarantine directories can remain after interruption;
-they are not new deletion authority.
+Socket reads and writes have a 30-second idle timeout. Reader admission and drain
+waits each have a five-second deadline. An admission timeout returns HTTP 503
+`reader_maintenance_busy` (MCP uses a retryable error envelope). A drain timeout
+aborts that maintenance attempt with `reader_drain_timeout`, reopens admission,
+resumes the scheduler and retains every real reader/dependency. It never treats
+a still-running reader as expired or proceeds to deletion. Later background sweeps
+retry normally. No deadline interrupts an acquired destructive window. Coverage
+consumers wait outside the destructive window; health/login remain available.
+Uploads/registration/marks finish or lose the cutoff race
+at their durable commit boundary. Repository synchronization is serial with this
+owner, ordinary cleanup shares scheduler/mutation exclusion, and Android diagnostic
+expiry uses the mutation guard. Cancellation stops barrier waits; after acquisition
+it cannot interrupt quarantine validation/deletion. Repository-worker shutdown
+joins guarded publication/deletion even when it exceeds the ordinary Git-worker
+join timeout, retaining the service lease until that owner finishes. External analysis/maintenance
+processes must obey the existing `server.lock` lease.
 
-Inputs keep manifest/metadata/upload hashes and SQLite receipts. LLVM retained
-baselines and whole formal/diff/orchestration trees can retire once their duties
-end. Android reuses full formal/current/history/recovery validation, releases only
-explicitly retiring formal responsibility, and selects whole raw/fixed trees.
-Surviving formal/history/recovery or shared fixed consumers retain their closure.
-Pending/running work, unknown staging/recovery, invalid evidence and unresolved
-failed attachments conservatively block the round. Completion-certified
-`input_readiness` diagnostics containing only their bounded failure/independent
-outcome summaries remain audit keepers and do not retain a future analysis duty. Git repositories/private refs,
-toolchains, backups, logs, unrelated namespaces and archive trees are never
-candidates. Logical deleted bytes are not a physical APFS space measurement.
+The automatic inventory binds registered round Build/Run IDs, finite published
+analysis namespaces, engine `.failed`/`.staging`, managed Android workspaces and
+aborted publications for that archive round. Stopped owned attempts end their
+recovery duty and keep only bounded error counts, sizes and tree digests. Empty
+unowned failed directories also have no data consumer and are retired by exact
+empty-tree proof. With all
+producers/requests excluded, unowned **unpublished staging** has no receipt or
+reader/recovery reference; queued jobs allocate fresh staging, so it is audited
+and retired too. Known other-owner staging stays outside this round only when its Build/Cycle
+identity matches durable storage ownership. An unregistered Build named in an
+upload manifest is not an other-owner proof. Residual verification re-enumerates
+physical scratch entries independently of the candidate list and accounts for
+unexplained surviving files and bytes. Unattributed
+failed data remains explicitly unresolved rather than being assigned by age; it
+fails the scope verification without retaining unrelated proven candidates.
+Cycle-only/orphan data is released across rounds only after every owning round's
+archive fully validates. Historical upgrade backups are never traversed.
+
+Whole formal/diff/cumulative/orchestration, independent/retained/fixed trees,
+original artifacts/payloads and abandoned temporary files can retire. Old failed
+summaries do not retain an entire analysis closure. Android still fully validates
+each **surviving** formal/current/history/recovery consumer and its exact raw/fixed
+closure. A stopped ended-round attempt is not such a consumer. Retained shared
+objects record exact consumer/completion proof, stay in the post-isolation keeper
+set, and are reconsidered each sweep; the last consumer's release makes them
+collectible. Small receipt/control metadata is preserved independently of whole
+Build/source/report trees. Already absent original bytes are recorded as
+`unavailable_before_retirement`, never counted as bytes deleted; replay still
+validates the original receipt and uploaded content.
+
+A durable exact journal precedes discovery invalidation and isolation.
+`SecureRuntimeDeletion` verifies every candidate and archive/shared/receipt keeper,
+atomically quarantines each object, rechecks keepers and its entire isolated tree,
+and records isolating/isolated/validated/deleted transitions. A restart resumes the
+original exact journal, including partial validated trees, before making a new
+inventory. Namespace drift checks bind this round's Build evidence and owned
+attempts, not all pointers/failures under the same Cycle. Unrelated reopened-round
+publications do not block the old journal. Actual shared consumers are freshly
+proved before resume, and raw/fixed keepers are derived from survivors even when
+all redundant raw candidates were already removed. Registered formal/orchestration
+outputs stay assigned to their own round even after every round is archived;
+Android release likewise covers only that round's Build responsibilities. Before
+admitting a new journal, peer candidate paths are checked for exact or ancestor/
+descendant overlap. A conflicting journal must finish first; its original candidate
+and quarantine identities are not replaced by a new plan.
+
+An interrupted journal may have pinned another round's formal/orchestration as a
+keeper. If that consumer subsequently retires, its absence is accepted only with
+an exact peer candidate match (path, kind, size and complete tree digest/file hash),
+a durable `deleted` transition with no surviving isolated object, and renewed full
+verification of the peer archive, lifecycle revision and cutoff receipts. The same
+proof can reconcile an already duplicated candidate from an older journal pair,
+without deleting it twice. `_peer_deletions` retains the small provenance audit.
+An arbitrary missing keeper, an unacknowledged deletion, changed identity or
+damaged peer archive still stops recovery. The round's own archive is never
+released through this exception. Android shared keepers continue to use fresh
+formal/raw/fixed/history dependency proof. Recreated names, drift, symlinks or damaged keepers stop deletion with a
+visible `retirement:*` reason and preserve remaining/quarantined bytes. Archive
+reads remain available when retirement fails. The same-name/quarantine alias stays
+bound to its original candidate across repeated isolation.
+
+After journal deletion, a separate actual-file inventory classifies archive,
+receipt metadata, proved shared data and residual bytes. Only an empty residual
+and unattributed set yields `retirement_status: complete`; legacy all-deleted
+ledgers report `verification_pending` until this check passes. Other states are
+`pending`, `prepared`, `failed`, or `not_eligible`. The Cycle archive and MCP summary
+expose the actual retirement state; archival alone never claims input deletion.
+Deleted tree manifests compact to digests, while exact input paths, hashes,
+error categories, archive/consumer bindings and recovery control remain. Logical
+file bytes are not physical APFS free-space savings.
+
+The legacy stopped-service exact plan/apply CLI remains an optional repair/audit
+interface with its original conservative contract, not a prerequisite for normal
+retirement. A legacy completed or interrupted ledger is automatically resumed and
+then expanded by the actual automatic inventory; its candidate count alone never
+certifies completion. The legacy apply result reports `journal_completed: true`,
+`completed: false` and `verification_pending` until normal automatic scope
+verification succeeds.
 
 ## Compatibility and recovery limits
 
 Do not roll back to a pre-v9 server/database after receipt retirement or reopening.
+After automatic retirement, readers must also understand `/2` journals and
+explicit unavailable-input audit; older v9 receipt readers are not a supported downgrade.
 Old database restoration must not overwrite newer receipts.
 `python3 server.py --disable-mr-finalization` pauses lifecycle observation/finalization
 writes while keeping the registered branch sync and all archive readers. Existing

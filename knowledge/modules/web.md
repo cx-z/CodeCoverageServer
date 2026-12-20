@@ -30,6 +30,21 @@ The current MR shows Marked Unreachable as a badge within uncovered rows. MR and
 
 The Cycle Uncovered card displays the MR-wide partial coverage count alongside the Marked Unreachable count. Both are subsets of its uncovered total. The detail renders a row with `partially_covered: true` as Partially Covered and keeps it in the Uncovered filter.
 
+`reader_maintenance_busy` is a temporary barrier shared by MR and formal reads,
+so it never triggers formal-report fallback. Background maintenance failures keep
+the issued view, counts, annotations, selected rows and pending file request, with
+a visible maintenance notice until a successful poll. First-load failures show
+the notice and retry through normal polling. A new file selection highlights
+immediately and displays Loading code until its bound detail arrives; reloading
+an already displayed file retains its rows. Failed file reads explain the delay
+and permit selecting the file again.
+If expiry recovery cannot refresh the view, or a returned detail fails identity
+validation, the owning request ends its loader with a retry notice. A later
+same-identity poll cannot leave a loader with no request. Terminal cleanup uses
+both request and selection identities, so older recovery cannot end a newer
+selection's loading state. Non-maintenance refresh failures invalidate pending
+details and end their loading state before hiding the view.
+
 The Cycle detail shell and its dynamic labels, analysis states, fallback/no-report notices and annotation feedback use English. The document declares `lang="en"`; timestamps use `en-US` formatting in the browser’s local time zone. Source text and repository paths retain their original contents.
 
 Analysis labels prefer the server's additive `display_status`: Waiting for Build and Waiting for Test Data use the waiting color and retain available coverage/source details. Both ordinary Cycle polling and the administrator's analysis refresh use this field. Raw failed attempts keep diagnostic errors without presenting expected input waits as execution failures; genuine failures still display Failed.

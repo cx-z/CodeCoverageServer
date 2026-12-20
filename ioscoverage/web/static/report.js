@@ -3,6 +3,7 @@
     let report = null;
     let selectedFileId = null;
     let selectedFile = null;
+    let loadingFile = false;
     let requestedFileId = null;
     let refreshTimer = null;
     let administrator = false;
@@ -46,7 +47,12 @@
       const response = await fetch(path, Object.assign({cache:'no-store',credentials:'same-origin'}, options));
       let payload = {};
       try { payload = await response.json(); } catch (_) { payload = {error:'invalid_response'}; }
-      if (!response.ok) { const error = new Error(payload.message || payload.error || `HTTP ${response.status}`); error.status = response.status; error.code = payload.error; throw error; }
+      if (!response.ok) {
+        const message = payload.error === 'reader_maintenance_busy'
+          ? 'Server maintenance is temporarily delaying coverage reads. Please try again shortly.'
+          : payload.message || payload.error || `HTTP ${response.status}`;
+        const error = new Error(message); error.status = response.status; error.code = payload.error; throw error;
+      }
       return payload;
     }
     async function readCycleView() {
@@ -62,6 +68,8 @@
           analysis_failed:'Background analysis failed'})[next.status] || 'Latest MR coverage view is temporarily unavailable';
       } catch (error) {
         if (error.status === 401 || error.status === 403) throw error;
+        // Both MR and formal reads share this barrier; fallback only adds another wait.
+        if (error.code === 'reader_maintenance_busy') throw error;
         if (error.code === 'mr_archive_invalid' || error.code === 'report_retired') throw error;
         reason = 'Latest MR is temporarily unavailable';
       }
@@ -97,7 +105,7 @@
         }
         renderBuildMetadata();
         if (changed) {
-          detailRequest++; selectedFileId = null; selectedFile = null;
+          detailRequest++; selectedFileId = null; selectedFile = null; loadingFile = false;
           if (!savingLineMark) requestedFileId = null;
           renderReport(); renderDetail();
         } else if (permissionsChanged) renderDetail();
@@ -106,8 +114,12 @@
         if (administrator && report.lifecycle !== 'archived') await refreshAdminState();
         return report;
       } catch (error) {
-        detailRequest++;
-        document.getElementById('content').hidden = true;
+        // Maintenance does not change the issued snapshot or supersede a file click.
+        if (error.code !== 'reader_maintenance_busy') {
+          detailRequest++;
+          if (loadingFile) renderDetailError();
+        }
+        document.getElementById('content').hidden = !report || error.code !== 'reader_maintenance_busy';
         const panel = document.getElementById('page-error'); panel.textContent = error.message; panel.hidden = false;
         return null;
       } finally {
@@ -204,6 +216,10 @@
       requestedFileId = fileId;
       const snapshot = report;
       const request = ++detailRequest;
+      if (selectedFileId !== fileId || !selectedFile) {
+        selectedFileId = fileId; selectedFile = null; loadingFile = true;
+        renderFiles(); renderDetail();
+      }
       try {
         const buildSource = (snapshot.report?.build_source_files || []).some(file => file.file_id === fileId);
         const path = snapshot.presentation_id && !buildSource
@@ -214,7 +230,7 @@
         if (!buildSource && snapshot.presentation_id && (next.presentation_id !== snapshot.presentation_id ||
             next.page_version !== snapshot.page_version || next.cycle_id !== cycleId)) return;
         if (buildSource && next.generation !== snapshot.report.generation) { await refresh(); return; }
-        selectedFile = next; selectedFileId = fileId; renderFiles(); renderDetail();
+        loadingFile = false; selectedFile = next; selectedFileId = fileId; renderFiles(); renderDetail();
       } catch (error) {
         if (request !== detailRequest) return;
         if (error.code === 'presentation_expired' && canRetry) {
@@ -224,7 +240,11 @@
           await loadFile(fileId, false, selection);
           return;
         }
-        const detail = document.getElementById('detail'); detail.replaceChildren(); const empty = document.createElement('div'); empty.className = 'empty error'; empty.textContent = error.message; detail.append(empty);
+        renderDetailError(error.message);
+      } finally {
+        // A terminal recovery or rejected identity must not leave a loader with
+        // no request. Only the current request may finish its selection's state.
+        if (request === detailRequest && selection === fileSelection && loadingFile) renderDetailError();
       }
     }
     async function writeLineMark(line) {
@@ -259,8 +279,14 @@
         }
       }
     }
+    function renderDetailError(message = 'Code could not be loaded. Select the file again to retry.') {
+      loadingFile = false;
+      const detail = document.getElementById('detail'); detail.replaceChildren();
+      const empty = document.createElement('div'); empty.className = 'empty error'; empty.textContent = message; detail.append(empty);
+    }
     function renderDetail() {
       const detail = document.getElementById('detail'); detail.replaceChildren();
+      if (loadingFile) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Loading code…'; detail.append(empty); return; }
       if (!selectedFile) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Select a file to view changed lines'; detail.append(empty); return; }
       const onlyUncovered = document.getElementById('only-uncovered').checked;
       const lines = selectedFile.lines.filter(line => !onlyUncovered || line.state === 'uncovered');

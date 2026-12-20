@@ -152,6 +152,110 @@ class RepositorySyncServiceTests(unittest.TestCase):
         self.wait_until(lambda: self.workspace.has_commit(self.workspace.head))
         self.assertGreaterEqual(len(calls), 2)
 
+    def test_slow_sweep_waits_a_full_interval_after_its_work_completes(self):
+        """Long maintenance passes leave a normal interval instead of immediately repeating."""
+
+        self.service.interval_seconds = 0.5
+        entered, release, finished, repeated = (threading.Event() for _ in range(4))
+        calls = []
+        def synchronize(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                entered.set()
+                release.wait(timeout=3)
+                finished.set()
+            else:
+                repeated.set()
+        self.service._synchronize_cycle = synchronize
+        self.service.start()
+        try:
+            self.assertTrue(entered.wait(timeout=3))
+            time.sleep(0.6)  # This pass has exceeded its periodic interval.
+            release.set()
+            self.assertTrue(finished.wait(timeout=3))
+            self.assertFalse(repeated.wait(timeout=0.2))
+            self.assertTrue(repeated.wait(timeout=2))
+        finally:
+            release.set()
+
+    def test_periodic_discovery_progresses_under_continuous_ordinary_requests(self):
+        """A finite sweep finishes independently of an explicit stream that keeps the queue busy."""
+
+        for fail_periodic in (False, True):
+            with self.subTest(fail_periodic=fail_periodic):
+                service = RepositorySyncService(self.store, self.gitlab, self.service.logger,
+                                                interval_seconds=60)
+                clock = SimpleNamespace(now=0.0)
+                discoveries, visits = [], []
+
+                def discover():
+                    discoveries.append(clock.now)
+                    return [dict(id='periodic', mr_iid='42', mr_url='fixture')]
+
+                def replenish(_future):
+                    if not service._cancellation.is_set():
+                        service.request_cycle('explicit').add_done_callback(replenish)
+
+                def synchronize(cycle_id, required_shas):
+                    clock.now += 20
+                    visits.append((cycle_id, clock.now))
+                    if clock.now >= 240:
+                        service._cancellation.set()
+                    if cycle_id == 'periodic' and fail_periodic:
+                        raise RepositorySyncError('gitlab_timeout', 'fixture failure')
+
+                service.request_cycle('explicit').add_done_callback(replenish)
+                with patch.object(self.store, 'list_repository_sync_cycles', side_effect=discover), \
+                     patch.object(service, '_synchronize_cycle', side_effect=synchronize), \
+                     patch('ioscoverage.server.repository_sync.time',
+                           SimpleNamespace(monotonic=lambda: clock.now)):
+                    service._run()
+                self.assertEqual(discoveries, [0, 100, 200])
+                self.assertEqual([at for cycle, at in visits if cycle == 'periodic'], [40, 140, 240])
+                self.assertFalse(service._requests)
+                self.assertFalse(service._queue)
+
+    def test_empty_failed_and_cancelled_sweeps_keep_their_cooldown_under_explicit_traffic(self):
+        """Absent or cancelled periodic work must neither stop discovery nor spin it."""
+
+        for outcome in ('empty', 'failed', 'cancelled'):
+            with self.subTest(outcome=outcome):
+                service = RepositorySyncService(self.store, self.gitlab, self.service.logger,
+                                                interval_seconds=60)
+                clock = SimpleNamespace(now=0.0)
+                discoveries = []
+
+                def discover():
+                    discoveries.append(clock.now)
+                    if outcome == 'failed':
+                        raise RepositorySyncError('fixture_failure', 'cannot discover')
+                    if outcome == 'cancelled':
+                        service.request_cycle('periodic').cancel()
+                        return [dict(id='periodic', mr_iid='42', mr_url='fixture')]
+                    return []
+
+                def replenish(_future):
+                    if not service._cancellation.is_set():
+                        service.request_cycle('explicit').add_done_callback(replenish)
+
+                def synchronize(cycle_id, required_shas):
+                    self.assertEqual(cycle_id, 'explicit')
+                    clock.now += 20
+                    if clock.now >= 240:
+                        service._cancellation.set()
+
+                service.request_cycle('explicit').add_done_callback(replenish)
+                with patch.object(self.store, 'list_repository_sync_cycles', side_effect=discover), \
+                     patch.object(service, '_synchronize_cycle', side_effect=synchronize), \
+                     patch('ioscoverage.server.repository_sync.time',
+                           SimpleNamespace(monotonic=lambda: clock.now)):
+                    service._run()
+                self.assertGreaterEqual(len(discoveries), 3)
+                self.assertTrue(all(later - earlier >= 60
+                                    for earlier, later in zip(discoveries, discoveries[1:])))
+                self.assertFalse(service._requests)
+                self.assertFalse(service._queue)
+
     def test_removed_project_cycle_does_not_block_healthy_project_discovery(self):
         """Keeps historical orphaned Cycles without aborting startup or periodic discovery."""
 
@@ -349,7 +453,7 @@ class RepositorySyncLifecycleTests(unittest.TestCase):
         synchronizer.shutdown.side_effect = RepositorySyncError("repository_sync_termination_failed", "still active")
         scheduler.shutdown.return_value = True
         config = SimpleNamespace(repository_sync_service=synchronizer,
-                                 analysis_scheduler=scheduler, runtime_cleanup_manager=None)
+                                 analysis_scheduler=scheduler, runtime_cleanup_manager=None, coverage_store=None)
         server = ProbeHTTPServer(("127.0.0.1", 0), config)
         with self.assertRaises(RepositorySyncError):
             server.server_close()
@@ -363,7 +467,7 @@ class RepositorySyncLifecycleTests(unittest.TestCase):
         synchronizer.start.side_effect = RepositorySyncError("repository_sync_failed", "cannot start")
         scheduler.shutdown.return_value = True
         config = SimpleNamespace(repository_sync_service=synchronizer,
-                                 analysis_scheduler=scheduler, runtime_cleanup_manager=None)
+                                 analysis_scheduler=scheduler, runtime_cleanup_manager=None, coverage_store=None)
         with self.assertRaises(RepositorySyncError):
             ProbeHTTPServer(("127.0.0.1", 0), config)
         synchronizer.shutdown.assert_called_once()

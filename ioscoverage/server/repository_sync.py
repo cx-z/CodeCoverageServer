@@ -101,10 +101,15 @@ class RepositorySyncService:
         """Processes requests serially and refreshes both branch tips on every sweep."""
 
         deadline = 0.0
+        sweep_pending = set()
         try:
             while not self._cancellation.is_set():
-                if time.monotonic() >= deadline:
-                    self._enqueue_registered_cycles()
+                if deadline is not None and time.monotonic() >= deadline:
+                    sweep_pending = self._enqueue_registered_cycles()
+                    deadline = None
+                # Only this sweep's finite work controls cooldown. Later explicit
+                # requests may keep the queue busy without postponing discovery.
+                if deadline is None and not sweep_pending:
                     deadline = time.monotonic() + self.interval_seconds
                 with self._condition:
                     if self._cancellation.is_set():
@@ -115,6 +120,7 @@ class RepositorySyncService:
                     key, future = self._queue.popitem(last=False)
                     if not future.set_running_or_notify_cancel():
                         self._requests.pop(key, None)
+                        sweep_pending.discard(future)
                         continue
                 error = None
                 try:
@@ -132,6 +138,7 @@ class RepositorySyncService:
                     future.set_result(None)
                 else:
                     future.set_exception(error)
+                sweep_pending.discard(future)
         finally:
             with self._condition:
                 pending = list(self._requests.values())
@@ -143,28 +150,31 @@ class RepositorySyncService:
                         "repository_sync_stopping", "repository synchronization is stopping"))
 
     def _enqueue_registered_cycles(self):
-        """Queues persisted MR identities; the worker rejects unregistered projects individually."""
+        """Returns this sweep's coalesced Futures; later requests do not extend its lifetime."""
 
+        pending = set()
         try:
             cycles = self.coverage_store.list_repository_sync_cycles()
             for cycle in cycles:
                 if self._cancellation.is_set():
-                    return
+                    break
                 if cycle.get("mr_iid") and cycle.get("mr_url"):
-                    self.request_cycle(str(cycle["id"]))
+                    pending.add(self.request_cycle(str(cycle["id"])))
         except Exception as error:
             write_log(self.logger, "repository_sync_scan_failed", level=logging.WARNING,
                       reason=getattr(error, "code", "repository_sync_failed"))
+        return pending
 
     def _synchronize_cycle(self, cycle_id, required_shas):
         """Re-queries registry-bounded MR identity and synchronizes without advancing head."""
 
         cycle = self.coverage_store.get_cycle(cycle_id)
         if self.finalizer is not None:
+            attempted_retirements = set()
             # Archive keepers and cutoff ownership are durable. Resume retirement
             # even when GitLab is unavailable, before observing the current round.
             if not required_shas:
-                self._retire_archived_rounds(cycle_id)
+                self._retire_archived_rounds(cycle_id, attempted_retirements)
             merge_request = self.gitlab_client.fetch(cycle['mr_url'],allow_closed=True)
             if merge_request.project != cycle['project'] or str(merge_request.iid)!=str(cycle['mr_iid']):
                 raise RepositorySyncError('repository_sync_mr_mismatch','MR does not match its Cycle')
@@ -185,14 +195,14 @@ class RepositorySyncService:
                     if owner['lifecycle']=='finalizing':
                         self.finalizer.finalize(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
                 if not required_shas:
-                    self._retire_archived_rounds(cycle_id)
+                    self._retire_archived_rounds(cycle_id, attempted_retirements)
                 return
             # Previously closed blocked rounds keep their own cutoff and task after reopening.
             for owner in self.coverage_store.list_rounds(cycle_id):
                 if owner['lifecycle']=='finalizing':
                     self.finalizer.finalize(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
             if not required_shas:
-                self._retire_archived_rounds(cycle_id)
+                self._retire_archived_rounds(cycle_id, attempted_retirements)
             cycle = self.coverage_store.get_cycle(cycle_id)
         if required_shas or self.mark_observer is None:
             merge_request = self._fetch_cycle_mr(cycle)
@@ -202,12 +212,16 @@ class RepositorySyncService:
         write_log(self.logger, "repository_synchronized", cycle_id=cycle_id,
                   project=merge_request.project)
 
-    def _retire_archived_rounds(self,cycle_id):
-        """One round failure cannot suppress later rounds or future periodic retries."""
+    def _retire_archived_rounds(self,cycle_id,attempted=None):
+        """Attempt each round once per pass, including newly published archives."""
+        if attempted is None:
+            attempted = set()
         for owner in self.coverage_store.list_rounds(cycle_id):
             if self._cancellation.is_set():
                 return
-            if owner['lifecycle']=='archived':
+            if owner['lifecycle']=='archived' and owner['round_number'] not in attempted:
+                # Failed attempts retry on the next pass, without another immediate drain.
+                attempted.add(owner['round_number'])
                 try:
                     self.finalizer.retire(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
                 except Exception as error:

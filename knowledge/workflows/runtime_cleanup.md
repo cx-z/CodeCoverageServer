@@ -204,6 +204,13 @@ observation. It is separate from ordinary LLVM/A07 compaction and does not need
 an offline apply. Existing `/1` ledgers resume exactly, then the automatic `/2`
 inventory adds omitted attempts and checks actual residual files.
 
+The repository worker attempts each round once within a Cycle synchronization,
+including failures; newly finalized archives still retire in that same pass.
+The next full sweep starts after its normal interval following completion of
+that sweep's discovered work, independently of later explicit queue traffic, so
+a slow maintenance sweep does not immediately repeat or starve discovery. All retirement proofs and
+reader-drain requirements remain in the existing retirement owner.
+
 The service runtime lease, serialized scheduler pause/idle proof, shared
 `RuntimeReaderGate` drain and storage mutation guard enclose planning through
 post-deletion verification. Authorized coverage handlers lease their result read

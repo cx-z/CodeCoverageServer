@@ -18,6 +18,16 @@ Formal single-Build diff/Cycle analysis and both mapped and strict schema-2 MR p
 5. **Success:** latest MR summary and fixed-head changed-line source from an immutable presentation; details require the same Cycle, presentation ID, page version and file ID. Non-MR Cycles retain the formal report view. Formal Build identity and publication time are labeled separately. An identical MR/Build base/start/head diff shows one primary percentage; a different diff additionally labels its formal Build percentage.
 6. **Failure:** missing/tampered results are rejected. A valid MR projection may still use prior successful evidence while analysis is pending/failed. Closed/merged MRs remain readable through the resolver when their latest version and complete refs validate; closure alone does not invalidate existing coverage. An unverified version or GitLab/network failure makes the browser independently read the formal `/report` API. A valid formal report remains browsable through `/report/files`, explicitly labeled as a formal Build diff rather than latest MR. The notice states why projection is unavailable; later successful polling restores the current MR view. Missing/corrupt formal results remain errors, and authentication failures never trigger fallback.
 
+The shared `reader_maintenance_busy` response is excluded from formal fallback:
+both endpoints wait on the same maintenance barrier. Browser polling preserves
+the issued MR summary, partial/marked subsets and file selection while announcing
+the temporary delay; a pending bound file response may still complete. Initial
+load waits for the next normal poll instead of substituting older Build counts.
+If maintenance prevents an expired detail's recovery refresh, that detail ends
+loading with a reselection/retry notice; a later successful same-identity poll
+does not imply a detail retry. Cleanup is guarded by request and selection IDs
+and cannot replace a newer click's pending or completed detail.
+
 The extension POST schema-2 boundary keeps non-strict summary/file descriptors at `measurable:0` with a null percentage, including file details. The Cycle GET summary/details retain their computed ratio. Both use the same immutable presentation and line evidence; output conversion changes only request-owned copies.
 
 The Cycle-only entrypoint also supports `status: diff_only` when an MR has no successful formal report. It still compares the latest diff version's complete refs with the live MR, then runs the existing fixed-Git projector with no Build evidence or published decisions. It reuses the bounded immutable presentation cache and bound detail protocol, with a separate source-only input identity. Readable explicitly non-instrumented paths remain `not_measurable`; other readable lines have no positive evidence and remain `uncovered`; source failures remain unknown. No compiled denominator, percentage, Build or formal report is fabricated. The response keeps `report: null` and reports the existing Cycle `build_count` so the page distinguishes no package from an existing package awaiting a successful report. Pending/failed analysis remains visible. Extension resolver schemas retain their successful-report gate. A later first successful report replaces this source-only view through normal presentation invalidation.

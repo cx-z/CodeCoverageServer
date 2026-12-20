@@ -37,6 +37,26 @@ class AutomaticRetirementTests(unittest.TestCase):
     def retire(self):
         return self.finalizer.retire(self.cycle,1)
 
+    def test_worker_attempts_existing_archives_once_per_pass_and_retries_on_next_pass(self):
+        """A failed or completed retirement must not close reader admission twice per pass."""
+        self.archive()
+        service=self.service()
+        for error in (None,RuntimeError('retry next sweep')):
+            with self.subTest(error=error), patch.object(self.finalizer,'retire',side_effect=error) as retire:
+                service._synchronize_cycle(self.cycle,())
+                self.assertEqual(retire.call_count,1)
+                service._synchronize_cycle(self.cycle,())
+                self.assertEqual(retire.call_count,2)
+
+    def test_worker_retires_a_new_archive_in_its_publication_pass(self):
+        """Avoiding duplicate existing work still retires a newly finalized round immediately."""
+        self.client.merge_request=replace(self.client.merge_request,state='closed')
+        service=self.service()
+        with patch.object(self.finalizer,'retire') as retire:
+            service._synchronize_cycle(self.cycle,())
+        self.assertEqual(self.store.get_round(self.cycle)['lifecycle'],'archived')
+        retire.assert_called_once_with(self.cycle,1,cancellation_event=service._cancellation)
+
     def stopped(self,build):
         """Representative real producer layouts, including failures before inputs.json exists."""
         paths=[self.paths.analysis_dir/'single-build'/'.failed'/build/'attempt',
@@ -248,9 +268,9 @@ class AutomaticRetirementTests(unittest.TestCase):
         repaired=threading.Event()
         errors=[]
         original=service._retire_archived_rounds
-        def retire(cycle):
+        def retire(cycle,attempted=None):
             retiring.set()
-            return original(cycle)
+            return original(cycle,attempted)
         def request():
             try:
                 with self.store.reader_gate.read():

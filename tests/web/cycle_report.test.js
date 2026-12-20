@@ -174,6 +174,63 @@ test('unchanged polling allows a pending bound detail to finish', async () => {
   assert.equal(p.el('detail').children[0].children[3].textContent, 'latest documentation');
 });
 
+test('a file click immediately selects the file and shows loading feedback', async () => {
+  const p = page(); await p.tick(); const s = twoFiles(); await p.reply(s);
+  const first = p.el('file-list').children[0].handlers.click();
+  assert.match(p.el('file-list').children[0].className, /active/);
+  assert.match(p.el('detail').children[0].textContent, /Loading code/);
+  await p.reply(detail(s, 'file A')); await first;
+  const second = p.el('file-list').children[1].handlers.click();
+  assert.match(p.el('file-list').children[1].className, /active/);
+  assert.match(p.el('detail').children[0].textContent, /Loading code/);
+  await p.reply({...detail(s, 'file B'), file:s.projection.files[1]}); await second;
+  assert.equal(p.el('detail').children[0].children[3].textContent, 'file B');
+});
+
+test('maintenance polling keeps the MR view and pending file without formal fallback', async () => {
+  const p = page(); await p.tick(); const s = snapshot();
+  Object.assign(s.projection.summary, {covered:1454, uncovered:90, partially_covered:37, marked_unreachable:49});
+  await p.reply(s);
+  const loading = p.run(`loadFile('${s.projection.files[0].file_id}')`);
+  const refreshing = p.run('refresh()');
+  await p.reply({error:'reader_maintenance_busy'}, 503, 1); await refreshing;
+  assert.equal(p.calls.some(path => path.endsWith('/report')), false);
+  assert.equal(p.el('content').hidden, false);
+  assert.equal(p.el('uncovered').textContent, 90);
+  assert.equal(p.el('partial-summary').textContent, 'Partially Covered: 37');
+  assert.equal(p.el('marked-summary').textContent, 'Marked Unreachable: 49');
+  assert.match(p.el('page-error').textContent, /maintenance/i);
+  assert.match(p.el('detail').children[0].textContent, /Loading code/);
+  await p.reply(detail(s)); await loading;
+  const row = p.el('detail').children[0];
+  const retry = p.run('refresh()'); await p.reply(s); await retry;
+  assert.equal(p.el('page-error').hidden, true);
+  assert.equal(p.el('detail').children[0], row);
+});
+
+test('a maintenance-delayed file shows an actionable error and can be selected again', async () => {
+  const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);
+  const loading = p.el('file-list').children[0].handlers.click();
+  await p.reply({error:'reader_maintenance_busy'}, 503); await loading;
+  assert.match(p.el('detail').children[0].textContent, /maintenance.*try again/i);
+  const retry = p.el('file-list').children[0].handlers.click();
+  assert.match(p.el('detail').children[0].textContent, /Loading code/);
+  await p.reply(detail(s)); await retry;
+  assert.equal(p.el('detail').children[0].children[3].textContent, 'latest documentation');
+});
+
+test('maintenance on first load skips formal fallback and recovers on the next poll', async () => {
+  const p = page(); await p.tick();
+  await p.reply({error:'reader_maintenance_busy'}, 503);
+  assert.equal(p.pending.length, 0);
+  assert.equal(p.calls.some(path => path.endsWith('/report')), false);
+  assert.equal(p.el('page-error').hidden, false);
+  assert.match(p.el('page-error').textContent, /maintenance/i);
+  const retry = p.run('refresh()'); await p.reply(snapshot()); await retry;
+  assert.equal(p.el('content').hidden, false);
+  assert.equal(p.el('page-error').hidden, true);
+});
+
 test('file clicks cannot overwrite a newer selection', async () => {
   const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);
   const first = p.run("loadFile('" + 'f'.repeat(64) + "')");
@@ -287,6 +344,60 @@ test('expiry retries only once and exposes a second failure', async () => {
   await p.reply({error:'presentation_expired'}, 409); await loading;
   assert.equal(p.pending.length, 0);
   assert.match(p.el('detail').children[0].textContent, /presentation_expired/);
+});
+
+test('maintenance during expiry recovery ends loading even when the next poll has the same identity', async () => {
+  const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);
+  const loading = p.run(`loadFile('${s.projection.files[0].file_id}')`);
+  await p.reply({error:'presentation_expired'}, 409);
+  await p.reply({error:'reader_maintenance_busy'}, 503); await loading;
+  assert.equal(p.pending.length, 0);
+  assert.equal(p.run('loadingFile'), false);
+  assert.match(p.el('detail').children[0].textContent, /select.*again.*retry/i);
+  const refreshing = p.run('refresh()'); await p.reply(s); await refreshing;
+  assert.equal(p.el('page-error').hidden, true);
+  assert.doesNotMatch(p.el('detail').children[0].textContent, /Loading code/);
+  const retry = p.el('file-list').children[0].handlers.click();
+  await p.reply(detail(s)); await retry;
+  assert.equal(p.el('detail').children[0].children[3].textContent, 'latest documentation');
+});
+
+test('failed expiry recovery cannot end a newer pending file selection', async () => {
+  const p = page(); await p.tick(); const s = twoFiles(); await p.reply(s);
+  const old = p.run(`loadFile('${s.projection.files[0].file_id}')`);
+  await p.reply({error:'presentation_expired'}, 409);
+  const newer = p.run(`loadFile('${s.projection.files[1].file_id}')`);
+  await p.reply({error:'reader_maintenance_busy'}, 503); await old;
+  assert.equal(p.pending.length, 1);
+  assert.match(p.el('detail').children[0].textContent, /Loading code/);
+  await p.reply({...detail(s, 'newer source'), file:s.projection.files[1]}); await newer;
+  assert.equal(p.el('detail').children[0].children[3].textContent, 'newer source');
+});
+
+for (const field of ['file_id', 'presentation_id', 'page_version', 'cycle_id']) {
+  test(`rejected ${field} detail identity ends loading without displaying mismatched source`, async () => {
+    const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);
+    const loading = p.run(`loadFile('${s.projection.files[0].file_id}')`);
+    const invalid = detail(s, 'mismatched source');
+    if (field === 'file_id') invalid.file = {...invalid.file, file_id:'e'.repeat(64)};
+    else invalid[field] = 'mismatched';
+    await p.reply(invalid); await loading;
+    assert.equal(p.pending.length, 0);
+    assert.equal(p.run('loadingFile'), false);
+    assert.match(p.el('detail').children[0].textContent, /select.*again.*retry/i);
+    assert.doesNotMatch(p.el('detail').children[0].textContent, /mismatched source/);
+  });
+}
+
+test('a failed poll invalidating pending detail cannot revive an orphaned loader on a later same-ID poll', async () => {
+  const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);
+  const loading = p.run(`loadFile('${s.projection.files[0].file_id}')`);
+  const refreshing = p.run('refresh()');
+  await p.reply({error:'unauthorized'}, 401, 1); await refreshing;
+  await p.reply(detail(s, 'invalidated source')); await loading;
+  const retry = p.run('refresh()'); await p.reply(s); await retry;
+  assert.equal(p.run('loadingFile'), false);
+  assert.doesNotMatch(p.el('detail').children[0].textContent, /Loading code|invalidated source/);
 });
 
 test('expiry recovery never overrides a newer user selection', async () => {
@@ -418,6 +529,26 @@ test('late Build source detail cannot replace a newer file or generation', async
   await p.reply(updated); await stale;
   assert.match(p.el('detail').children[0].textContent, /Select a file/);
 });
+
+for (const recovery of ['busy', 'unchanged']) {
+  test(`Build generation mismatch with ${recovery} recovery ends loading`, async () => {
+    const p = page(); await p.tick(); const s = snapshot();
+    const file = {file_id:'e'.repeat(64), repo_relative_path:'Owner.java', source_root_id:'main',
+      kind:'build_source', covered:1, uncovered:0, not_measurable:0, unknown:0};
+    Object.assign(s.report, {coverage_engine:'jacoco', build_source_files:[file]});
+    await p.reply(s);
+    const loading = p.run(`loadFile('${file.file_id}')`);
+    await p.reply({cycle_id:'cycle', generation:8, file,
+      lines:[{new_line_number:1, state:'covered', source_text:'mismatched generation'}]});
+    if (recovery === 'busy') await p.reply({error:'reader_maintenance_busy'}, 503);
+    else await p.reply(s);
+    await loading;
+    assert.equal(p.pending.length, 0);
+    assert.equal(p.run('loadingFile'), false);
+    assert.match(p.el('detail').children[0].textContent, /select.*again.*retry/i);
+    assert.doesNotMatch(p.el('detail').children[0].textContent, /mismatched generation/);
+  });
+}
 
 test('current MR marks and revokes a row without leaving the uncovered filter', async () => {
   const p = page(); await p.tick();

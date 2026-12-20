@@ -50,8 +50,8 @@ The APK is an internal sensitive artifact, kept under private Build storage with
 mode 0600. No download endpoint is added.
 
 APK `assets/coverage/build.json` must contain the manifest identity fields above
-except artifacts/toolchain/scope_policy. Only additional server_url and restricted
-run_upload_token fields are allowed. The extracted token is never copied into
+except artifacts/toolchain/scope_policy. Additional server_url, restricted run_upload_token and optional exact
+run_aggregation_contract:"android-run-aggregation/1" fields are allowed. The extracted token is never copied into
 manifest, SQLite, logs or responses. Binary AndroidManifest package/version fields
 must agree; DEX checksums and class inventory are checked.
 
@@ -120,7 +120,7 @@ content under the same ID conflicts. No Mach-O fields are accepted for Android.
 Required fields: schema_version=2, platform=android, profile_format=jacoco_exec,
 application_id, variant, jacoco_version=0.8.16, UUID run_id/cycle_id/build_id/device_id/
 launch_id, positive process_id and ISO captured_at. Optional app_state and
-trigger_reason are retained. Aggregation/provenance is not accepted for Android.
+trigger_reason are retained. Optional aggregation follows the versioned contract below; raw objects receive no new defaults.
 
 The existing multipart text fields metadata/sha256 and file field profile remain.
 The upload filename is `<run_id>.exec`; durable filename is always `payload.exec`.
@@ -145,6 +145,40 @@ published. Cleanup retains all Android and unknown-engine Cycle inputs/results;
 resource/deployment requirements are documented in runtime_deployment.md and
 runtime_data_lifecycle.md. iOS raw/indexed hashes, provenance, receipts
 and retained baseline semantics are unchanged.
+
+## Android Run aggregation contract 1
+
+Packaging-only `/api/v1/capabilities` advertises Android
+`run_aggregation_contract: "android-run-aggregation/1"`, independently of installed
+analysis availability. Prepare freezes only that exact value into private context
+and APK `coverage/build.json`; build/Gradle/finalize/register check agreement and
+unchanged APK bytes. Older/unknown capabilities and old packages remain raw. Run
+credentials do not query this endpoint, and `/health` carries no capability.
+The unreleased SDK candidate also requires device/resource acceptance and defaults
+to raw; capability alone is not enablement or deployment evidence.
+
+Schema-2 `aggregation` has exactly schema_version (integer 1), a nonempty UTF-8
+merger_version up to 128 bytes, and sources (2–64 objects). Each source has exactly
+run_id, launch_id (canonical UUIDs), process_id, captured_at, size, sha256 and
+metadata_sha256. Integers are positive signed-64-bit values; hashes are lowercase
+SHA-256; timestamps use the existing ISO contract. Sources are strictly sorted by
+unique Run ID, exclude the outer Run and cover at least two launches. Other identity
+fields inherit outer Cycle/Build/device/app/variant/runtime. Aggregate trigger_reason
+is cross_launch_merge and app_state is unknown; launch/process/time belong to the
+new aggregate, not a source. Canonical complete metadata is bounded at 64 KiB and
+uses sorted compact UTF-8 JSON without added fields. Unknown fields/type coercions
+are rejected. Ordinary raw Android canonical metadata remains unchanged.
+
+The payload stays jacoco_exec with `<run_id>.exec` and durable `payload.exec`;
+multipart/gzip, framing checks, real Run rows, immutable replay, strict echoes,
+pending promotion and transactional generation use the existing owners. No virtual
+source rows or database migration is added. Source declarations do not prove
+probe equivalence, relax class/app/runtime matching, authorize source deletion or
+alter denominators/MR semantics. A source direct Run and an aggregate may coexist;
+same-Build upstream OR remains idempotent. Original APK/bundle/exec retention is
+unchanged. A server that accepted aggregate metadata cannot be downgraded directly
+to a version rejecting it. Distribution/deployment remain separate operator steps.
+
 
 ## P2 bundle schema 2 and source provenance
 

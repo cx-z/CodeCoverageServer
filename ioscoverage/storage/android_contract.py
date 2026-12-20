@@ -3,6 +3,7 @@
 from ioscoverage.storage.common import CoverageStoreError, SHA256_PATTERN
 
 JACOCO_VERSION = "0.8.16"
+RUN_AGGREGATION_CONTRACT = "android-run-aggregation/1"
 
 
 def validate_manifest(store, manifest):
@@ -45,15 +46,16 @@ def validate_run(store, metadata):
     """Checks schema 2 without adding defaults to the canonical metadata hash."""
     required = {"schema_version", "platform", "profile_format", "application_id", "variant", "jacoco_version",
                 "run_id", "cycle_id", "build_id", "device_id", "process_id", "launch_id", "captured_at"}
-    if not required.issubset(metadata) or set(metadata) - required - {"app_state", "trigger_reason"}:
+    if not required.issubset(metadata) or set(metadata) - required - {"app_state", "trigger_reason", "aggregation"}:
         raise CoverageStoreError("invalid_metadata", "Android metadata fields do not match schema 2")
     if type(metadata["schema_version"]) is not int or (metadata["schema_version"], metadata["platform"], metadata["profile_format"], metadata["jacoco_version"]) != (2, "android", "jacoco_exec", JACOCO_VERSION):
         raise CoverageStoreError("invalid_metadata", "unsupported Android metadata identity")
-    legacy = {k: v for k, v in metadata.items() if k not in {"platform", "profile_format", "application_id", "variant", "jacoco_version"}}
+    legacy = {k: v for k, v in metadata.items() if k not in {"platform", "profile_format", "application_id", "variant", "jacoco_version", "aggregation"}}
     legacy["schema_version"] = 1
     result = store._validate_run_metadata(legacy)
     for field in ("application_id", "variant"):
         store._require_text(metadata, field)
+    validate_run_aggregation(store, metadata)
     result.update(metadata)
     return result
 
@@ -63,3 +65,20 @@ def run_matches_build(metadata, manifest):
     if manifest.get("schema_version") == 2:
         return metadata.get("schema_version") == 2 and all(metadata.get(k) == manifest.get(k) for k in ("platform", "application_id", "variant", "jacoco_version", "build_id", "cycle_id"))
     return metadata.get("schema_version") == 1
+
+
+def validate_run_aggregation(store, metadata):
+    """Android provenance is bounded declaration only; it creates no source Run or deletion authority."""
+    if "aggregation" not in metadata:
+        return
+    from ioscoverage.storage.run_aggregation import validate_aggregation
+    aggregation = metadata["aggregation"]
+    if not isinstance(aggregation, dict) or not isinstance(aggregation.get("sources"), list):
+        raise CoverageStoreError("invalid_metadata", "invalid Android aggregation")
+    required = {"run_id", "launch_id", "process_id", "captured_at", "size", "sha256", "metadata_sha256"}
+    if any(not isinstance(source, dict) or set(source) != required for source in aggregation["sources"]):
+        raise CoverageStoreError("invalid_metadata", "invalid Android source fields")
+    if metadata.get("app_state") != "unknown":
+        raise CoverageStoreError("invalid_metadata", "invalid Android aggregation state")
+    # Reuse the established exact-source validator without changing the submitted canonical bytes.
+    validate_aggregation(store, {**metadata, "profile_format": "indexed"})

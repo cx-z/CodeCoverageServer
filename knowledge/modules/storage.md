@@ -291,3 +291,11 @@ old duplicate candidate only against the peer's exact identity and deleted stage
 absent quarantine, fully validated archive, revision and cutoff receipts; the
 small `_peer_deletions` audit survives re-inventory. Missing paths alone never
 release a keeper or acknowledge deletion. No schema migration is involved.
+
+Android Run provenance is an optional schema-2 contract validated by
+`android_contract.validate_run_aggregation`, using the existing bounded source
+validator with an Android-exact field whitelist. APK validation accepts only the
+optional exact `android-run-aggregation/1` marker in addition to existing metadata.
+Canonical original metadata, real Run rows, pending promotion, generation and
+original APK/class/source/exec retention keep their existing semantics; provenance
+neither creates source rows nor authorizes deleting them.

@@ -57,6 +57,7 @@ These rules are ordinary-task stop conditions. A change that needs to violate on
 ## Android receipt boundary
 
 - Registry schema 1 means ios/llvm; schema 2 permits only ios/llvm and android/jacoco. Historical project platforms are pinned in SQLite v5 and cannot be repurposed.
+- Android optional schema-2 aggregation binds sorted exact sources to the full canonical metadata SHA, without virtual source rows, deletion authority or altered input retention. Packaging freezes the compatible contract into a new APK; Run credentials never probe capabilities.
 - Android schema 2 Build/Run identities use no Mach-O placeholders. Pending promotion requires platform, app, variant and runtime agreement.
 - Android and unknown engines cannot enter LLVM analysis or input compaction. A missing/invalid Android helper installation yields explicit analysis-not-available failure. A valid installation dispatches to the separate same-Build JaCoCo analyzer, never stub success.
 - Explicit Android independent cleanup is separate from LLVM compaction and online

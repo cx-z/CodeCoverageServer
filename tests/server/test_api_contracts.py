@@ -1013,7 +1013,7 @@ class APIContractTests(unittest.TestCase):
         service = RepositorySyncService(store, SimpleNamespace(fetch=lambda url: mr), self.logger)
         # Hold the periodic scan out of this scenario so only the authorized
         # registration can repair the known-missing commit.
-        service._enqueue_registered_cycles = Mock()
+        service._enqueue_registered_cycles = Mock(return_value=set())
         service.ensure_cycle = Mock(wraps=service.ensure_cycle)
         self.server.config = replace(self.server.config, repository_sync_service=service)
         service.start()

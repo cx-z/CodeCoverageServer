@@ -158,3 +158,10 @@ Registered Git repair runs outside the coverage lease. Guarded lifecycle work ex
 event so shutdown retains ownership until publication/deletion finishes. Archive
 responses and MCP summaries distinguish actual verified retirement from archival.
 Protocol: [final MR archives](../../docs/mr_final_archive.md).
+
+`http/routes/capabilities.py` advertises Android
+`run_aggregation_contract: android-run-aggregation/1` to packaging/operator callers,
+independently of installed analyzer availability. Authorization and public health
+remain unchanged. Android optional schema-2 aggregation uses existing Run upload,
+strict format/metadata echoes and transactional scheduler wakeup; validation belongs
+to storage, never the HTTP handler. See `docs/android_protocol.md`.

@@ -26,6 +26,11 @@ Build repair passes lowercase snapshot identities, matching storage validation, 
 
 Tests: `tests/integrations/test_git_sync.py`, `tests/server/test_repository_sync.py`, and the real-artifact missing-object HTTP regression in `tests/server/test_api_contracts.py`.
 
+Discovery returns the finite set of Futures owned by that sweep. A fixture that
+disables periodic discovery must return an empty set, preserving both cooldown
+and the exclusive on-demand repair path; a truthy placeholder does not satisfy
+this internal contract.
+
 ## Lifecycle observations
 
 Production's registered-repository worker also opts into closed/merged lookup,

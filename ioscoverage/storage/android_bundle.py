@@ -75,7 +75,9 @@ def validate_bundle(paths, manifest, repository, budget):
         identity = {k: manifest[k] for k in ("schema_version", "platform", "coverage_engine", "build_id", "cycle_id", "git_sha", "target_sha_at_build", "merge_base_sha", "application_id", "variant", "version_name", "version_code", "jacoco_version", "process_scope")}
         if not isinstance(metadata, dict) or any(metadata.get(k) != v for k, v in identity.items()):
             invalid()
-        if set(metadata) - set(identity) - {"server_url", "run_upload_token"}:
+        if set(metadata) - set(identity) - {"server_url", "run_upload_token", "run_aggregation_contract"}:
+            invalid()
+        if "run_aggregation_contract" in metadata and metadata["run_aggregation_contract"] != "android-run-aggregation/1":
             invalid()
         if "AndroidManifest.xml" not in apk or not any(n.startswith("classes") and n.endswith(".dex") for n in apk):
             invalid()

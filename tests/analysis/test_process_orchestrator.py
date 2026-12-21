@@ -2,6 +2,7 @@
 """Tests the bounded process boundary used by production background analysis."""
 
 import os
+import json
 import signal
 import subprocess
 import sys
@@ -537,6 +538,37 @@ os._exit(7)
             orchestrator.analyze(cycle_id)
         self.assertEqual(context.exception.code, "current_build_not_found")
         self.assertEqual(context.exception.stage, "input_readiness")
+
+    def test_real_worker_imports_from_other_cwd_without_pythonpath(self):
+        """A service launched elsewhere must import its own worker, not a cwd package."""
+        paths, registry, cycle_id = self._runtime_cycle()
+        snapshot = self.root / 'registry.json'
+        snapshot.write_text(json.dumps(registry.to_document()))
+        shadow = self.root / 'ioscoverage'
+        shadow.mkdir()
+        (shadow / '__init__.py').write_text('raise RuntimeError("unexpected caller cwd package")\n')
+        source_root = Path(__file__).resolve().parents[2]
+        code = '''
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from ioscoverage.analysis.process_orchestrator import ProcessCycleAnalysisOrchestrator
+from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrationError
+adapter = ProcessCycleAnalysisOrchestrator(Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text()), Path(sys.argv[1]))
+try:
+    adapter.analyze(sys.argv[4])
+except CycleAnalysisOrchestrationError as error:
+    print(json.dumps(dict(code=error.code, stage=error.stage, cwd=os.getcwd())))
+'''
+        environment = dict(os.environ)
+        environment.pop('PYTHONPATH', None)
+        completed = subprocess.run([sys.executable, '-c', code, str(source_root), str(paths.root), str(snapshot), cycle_id],
+            cwd=self.root, env=environment, capture_output=True, text=True, timeout=20)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertEqual(result['code'], 'current_build_not_found')
+        self.assertEqual(result['stage'], 'input_readiness')
+        self.assertEqual(Path(result['cwd']), self.root.resolve())
 
     def _runtime_cycle(self):
         """Creates a registered project and one Cycle without Build inputs."""

@@ -1,0 +1,24 @@
+[Unit]
+Description=Shared platform coverage server (Android on Linux)
+After=network.target
+
+[Service]
+Type=simple
+User=coverage
+Group=coverage
+WorkingDirectory=/opt/coverage/server
+EnvironmentFile=/etc/coverage/server.env
+ExecStartPre=/opt/coverage/venv/bin/python /opt/coverage/server/server.py --config /etc/coverage/server.json --check-config
+ExecStart=/opt/coverage/venv/bin/python -u /opt/coverage/server/server.py --config /etc/coverage/server.json --host 127.0.0.1 --port 8765
+KillSignal=SIGTERM
+# TERM goes to the Python owner, which drains cleanup and terminates its worker group.
+# Never release the inherited runtime lease by forcibly killing unknown descendants.
+KillMode=mixed
+TimeoutStopSec=180
+SendSIGKILL=no
+Restart=no
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from ioscoverage.projects import ProjectRegistry, ProjectRegistryError
+from ioscoverage.platforms import IMPLEMENTED_PLATFORMS, validated_platforms, validate_registry_platforms
 from ioscoverage.integrations.xcode_artifacts import XcodeArtifactValidator
 from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.storage.artifact_files import ArtifactFileMixin
@@ -41,13 +42,18 @@ class CoverageStore(
         database_path: Path,
         data_dir: Path,
         project_registry: ProjectRegistry,
-        artifact_validator: XcodeArtifactValidator,
+        artifact_validator: Optional[XcodeArtifactValidator] = None,
         retained_evidence_store: RetainedBuildEvidenceStore = None,
         macho_compression=None,
         macho_compression_observer=None,
+        enabled_platforms=IMPLEMENTED_PLATFORMS,
     ):
         """Initializes schema and the process-local mutation lock for one store."""
 
+        self.enabled_platforms = validated_platforms(enabled_platforms)
+        validate_registry_platforms(project_registry, self.enabled_platforms)
+        if macho_compression is not None and "ios" not in self.enabled_platforms:
+            raise ValueError("iOS compression requires enabled iOS")
         self.database_path = database_path.resolve()
         self.data_dir = data_dir.resolve()
         self.project_registry = project_registry
@@ -105,7 +111,10 @@ class CoverageStore(
         """Returns one trusted registered project as a stable storage error."""
 
         try:
-            return self.project_registry.require(project)
+            definition = self.project_registry.require(project)
+            if definition.platform not in self.enabled_platforms:
+                raise CoverageStoreError("platform_not_enabled", "project platform is not enabled")
+            return definition
         except ProjectRegistryError as error:
             raise CoverageStoreError(error.code, error.message) from error
 

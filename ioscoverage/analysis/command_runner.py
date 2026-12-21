@@ -16,11 +16,11 @@ DEFAULT_COMMAND_TIMEOUT_SECONDS = 300
 class EvidenceCommandRunner:
     """Runs fixed argument arrays and records immutable command evidence."""
 
-    def __init__(self, evidence_dir: Path, developer_dir: Path):
+    def __init__(self, evidence_dir: Path, developer_dir: Optional[Path]):
         """Confines all command output to one unpublished staging directory."""
 
         self.evidence_dir = evidence_dir.resolve()
-        self.developer_dir = developer_dir.resolve()
+        self.developer_dir = developer_dir.resolve() if developer_dir is not None else None
         self.records: List[Dict[str, object]] = []
         self._automatic_index = 0
 
@@ -43,7 +43,9 @@ class EvidenceCommandRunner:
             raise ValueError("command evidence filename already exists")
 
         environment = dict(os.environ)
-        environment["DEVELOPER_DIR"] = str(self.developer_dir)
+        tool_environment = {"DEVELOPER_DIR": str(self.developer_dir)} if self.developer_dir is not None else {}
+        environment.pop("DEVELOPER_DIR", None)
+        environment.update(tool_environment)
         inherited_descriptors = inherited_runtime_lock_descriptors()
         started_at = self._utc_now()
         stdout_text = ""
@@ -102,7 +104,7 @@ class EvidenceCommandRunner:
         record: Dict[str, object] = {
             "label": label,
             "arguments": list(arguments),
-            "environment": {"DEVELOPER_DIR": str(self.developer_dir)},
+            "environment": tool_environment,
             "started_at": started_at,
             "completed_at": completed_at,
             "exit_code": exit_code,

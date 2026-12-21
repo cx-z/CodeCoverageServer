@@ -49,7 +49,7 @@ See [architecture](architecture.md) for allowed dependencies and [invariants](in
 - Start/diagnose service: configure `config/server.json`, then run `./start_coverage_server.sh` (force-compile then restart in background and wait for readiness); stop with `./stop_coverage_server.sh`; use `python3 server.py --help` for options
 - MCP access: `/mcp`; Session-only user Token manager `/settings/mcp/`; client/tool contract: `docs/mcp.md`
 - Account login/registration: `/login/`; authenticated Cycle workbench: `/cycles/`; report: `/cycles/<cycle_id>`; admin account management: `/admin/users/`
-- Initial admin: `python3 manage_users.py create-admin --username <name>` while the service is stopped
+- Initial admin: `python3 manage_users.py [--config <same-deployment-json>] create-admin --username <name>` while the service is stopped
 - Diagnostic analysis only: the four root `analyze_*.py` compatibility commands
 - Runtime cleanup: automatic at startup and every 24 hours; admin Session or operator POST `/api/v1/maintenance/cleanup`; offline CLI remains dry-run by default
 - User workflow: `docs/daily_workflow.md`
@@ -60,6 +60,7 @@ See [architecture](architecture.md) for allowed dependencies and [invariants](in
 | Task | Read next |
 | --- | --- |
 | MCP tools, user tokens, strict schemas, paging or line marks | `modules/server.md`, `modules/storage.md`, `workflows/coverage_report.md`; exact contract in `docs/mcp.md` |
+| macOS/Linux platform selection, dependency preflight or same-host independent packaging | `modules/server.md`, `modules/analysis.md`, `modules/tools.md`; operator guide `docs/platform_deployment.md` |
 | Service startup, HTTP route, auth, multipart, error or logging | `modules/server.md`, then the relevant workflow |
 | Accounts, Sessions, packaging scope or user-Cycle visibility | `modules/server.md`, `modules/storage.md`, `workflows/cycle_creation.md`; exact matrix in `docs/api.md` |
 | Current MR manual unreachable marks | `workflows/coverage_report.md`, `workflows/repository_sync.md`, `modules/storage.md`, `modules/server.md`, `modules/web.md` |

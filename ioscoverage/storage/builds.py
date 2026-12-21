@@ -46,6 +46,8 @@ class BuildStoreMixin:
             android = normalized.get("platform") == "android"
             if android != (definition.platform == "android"):
                 raise CoverageStoreError("build_platform_mismatch", "Build platform differs from registered project")
+            if not android and self.artifact_validator is None:
+                raise CoverageStoreError("ios_validator_unavailable", "iOS artifact validation dependency is unavailable")
             if android and normalized["application_id"] not in definition.allowed_application_ids:
                 raise CoverageStoreError("application_id_not_allowed", "application_id is not allowed")
             if not android and normalized["bundle_id"] not in definition.allowed_bundle_ids:

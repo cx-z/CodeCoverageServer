@@ -38,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Safely compact configured iOS Coverage Server runtime data (dry-run by default)."
     )
+    parser.add_argument("--config", type=Path, help="deployment JSON (default: config/server.json)")
     parser.add_argument(
         "--apply", action="store_true",
         help="apply the verified deletion plan; the coverage server must be stopped",
@@ -55,7 +56,9 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
 
     parsed = build_parser().parse_args(arguments)
     try:
-        paths = ServerDeploymentConfiguration.load().runtime_paths
+        deployment = (ServerDeploymentConfiguration.load(parsed.config) if parsed.config is not None
+                      else ServerDeploymentConfiguration.load())
+        paths = deployment.runtime_paths
         if parsed.mr_round:
             from ioscoverage.lifecycle.mr_retirement import MRRoundRetirement
             if parsed.android_independent or (parsed.apply and parsed.plan is None):

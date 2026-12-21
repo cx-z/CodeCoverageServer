@@ -286,3 +286,21 @@ Canonical raw source/contributor tables are result-local and versioned. `storage
 Class-format canonical raw uses `android-raw-classes/1`; lines/history/build-source consumers still receive the full original ordered class/method identities and occurrence facts. Actual analyzer/codec policy-source changes create fresh immutable input/fixed/raw/formal identities. No class/source/compiler ownership, history or helper algorithm changes. See [raw storage](../../docs/android_raw_storage.md).
 
 Canonical raw production selects `android-raw-occurrences/1`. Only the codec owns its strict four-element occurrence representation; lines/history/build-source and formal consumers receive original full dictionaries/types/order. Real source/policy inputs publish fresh identities. See [raw storage](../../docs/android_raw_storage.md).
+
+## Startup-pinned platforms
+
+`AnalysisConfiguration.enabled_platforms` is immutable. The process adapter passes
+its startup selection through private argv alongside the registry snapshot; the
+worker rechecks OS and registry consistency before dispatch. Android-only has no
+required developer directory, and its evidence runner removes inherited
+`DEVELOPER_DIR`. Trusted Cycle.project gates engines before platform execution.
+Dedicated LLVM analyzers reject disabled iOS before workspace/tool initialization.
+Diagnostic CLIs read the deployment JSON (optional `--config`) and require its
+runtime to match `--runtime-root`; they cannot re-enable a disabled engine.
+Evidence identities and historical completion validation are unchanged.
+
+The process adapter sets child `cwd` to `source_paths.REPOSITORY_ROOT` without
+changing the service cwd or injecting PYTHONPATH. Thus the private `-m` worker
+imports the matching checkout even when the service starts elsewhere or the
+caller cwd contains an unrelated package. Process-group and inherited-lease
+ownership retain their existing owners.

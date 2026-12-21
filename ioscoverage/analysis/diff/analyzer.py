@@ -89,6 +89,7 @@ class SingleBuildDiffAnalyzer:
     ) -> DiffAnalysisResult:
         """Validates, computes, and atomically publishes one fixed changed-line report."""
 
+        self.configuration.require_platform("ios")
         started_at = self._utc_now()
         cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
         build_id = self._normalize_uuid(build_id, "build_id")

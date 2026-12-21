@@ -8,6 +8,7 @@
 ioscoverage/
   runtime.py                   one-root mutable path contract
   projects.py                  immutable trusted project registry
+  platforms.py                 fixed implemented/OS platform capability rules
   server/                      dependency assembly and HTTP boundary
     bootstrap.py
     config.py
@@ -66,7 +67,7 @@ No lower layer imports an HTTP route. Storage does not depend on Web. Web does n
 
 ## Service assembly and lifecycle
 
-`ioscoverage.server.deployment` loads the single runtime-root pointer from source-side `config/server.json`. `ioscoverage.server.bootstrap.main` then loads ProjectRegistry and persistent tokens, configures append-only logging, and calls `create_server`. `create_server` initializes the compatible fresh SQLite schema and composes storage, analysis, reports, and HTTP.
+`ioscoverage.server.deployment` loads the runtime-root pointer and deployment capability selection from `config/server.json` (or explicit `--config`). Bootstrap reads ProjectRegistry and validates the OS/selection/registry and selected dependencies before creating persistent tokens, logs or SQLite. `--check-config` exits after this read-only stage. `create_server` injects only selected platform dependencies and the fixed capability set into storage and process analysis. `create_server` initializes the compatible fresh SQLite schema and composes storage, analysis, reports, and HTTP.
 
 `ProbeHTTPServer` owns analysis-scheduler and cleanup-manager start/shutdown. Request threads share immutable dependencies but not SQLite connections. The scheduler owns one generation worker, while each production analysis attempt runs the unchanged orchestrator and all of its LLVM/Git descendants in a dedicated child process group. The cleanup manager owns one startup/periodic/manual maintenance worker. The production process holds `state/server.lock`, and the active analysis execution inherits the same lease through every controlled subprocess boundary. Online cleanup verifies that exact ownership, pauses analysis and waits idle, then takes CoverageStore's mutation guard; it never stops the HTTP listener. Shutdown can cancel either pre-deletion wait, but it never interrupts a cleanup after the destructive guard is acquired. SIGTERM enters coordinated shutdown, which terminates an active analysis process group, joins the scheduler within a bounded grace period, closes the socket, and only then permits bootstrap to release `server.lock`; inability to confirm termination is a shutdown error, not permission to release ownership. On a crash or SIGKILL, surviving analysis descendants retain the lease until they exit. Report loading retries one newer latest-success identity when concurrent cleanup removes its stale immutable selection. Offline `--apply` still requires exclusive ownership and therefore requires service shutdown.
 
@@ -82,7 +83,7 @@ The following live only below the explicit runtime root and must never be derive
 - `analysis/`: immutable analysis results and failure evidence;
 - `logs/`: append-only structured service log.
 
-`config/server.json` selects the root and optional `anonymous_read` flag (schema 1, default false); `RuntimePaths` remains the only mutable path authority. Repository selection is `Cycle.project -> ProjectRegistry -> ProjectDefinition -> GitRepository`; diagnostic CLIs accept runtime root and immutable identities, never a repository path.
+`config/server.json` selects the root and optional `anonymous_read` flag (default false); schema 2 also requires explicit `enabled_platforms`, while schema 1 retains macOS legacy initialization; `RuntimePaths` remains the only mutable path authority. Repository selection is `Cycle.project -> ProjectRegistry -> ProjectDefinition -> GitRepository`; diagnostic CLIs accept runtime root and immutable identities, never a repository path.
 
 Real project identities, repository paths, credentials, uploads, databases, logs, and analysis output belong exclusively to the external runtime root. Public source, examples, tests, and knowledge documents use fictional identities. The anchored ignore policy protects accidental root-local runtime copies without hiding `ioscoverage/analysis/` source.
 
@@ -98,3 +99,5 @@ hashed user credentials; v8 adds the owner-history index without changing rows
 or cursor coordinates. No analysis/report format changes. Request-confined
 service objects hold no mutable shared caches. Session/metrics maps each own a
 lock; tool execution has a server-owned eight-slot budget.
+
+`cli/analysis_configuration.py` binds diagnostic runtime/registry identity to the administrator deployment JSON before constructing the pure analysis configuration. The analysis layer does not load service configuration or HTTP state. Linux systemd templates and operator boundaries are documented in `docs/platform_deployment.md`.

@@ -3,6 +3,7 @@
 import argparse
 import json
 import threading
+from pathlib import Path
 
 from ioscoverage.lifecycle.runtime_lock import RuntimeProcessLock
 from ioscoverage.server.deployment import ServerDeploymentConfiguration
@@ -24,19 +25,26 @@ class _RoundAdministration(CycleRoundMixin,DatabaseMixin):
 
 
 def main(arguments=None):
+    """Select one deployment before acquiring its lock or repairing round state."""
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config',type=Path,help='deployment JSON (default: config/server.json)')
     parser.add_argument('cycle_id')
     parser.add_argument('round_number',type=int)
     actions=parser.add_subparsers(dest='action',required=True)
-    actions.add_parser('status')
-    actions.add_parser('retry')
+    status=actions.add_parser('status')
+    retry=actions.add_parser('retry')
     repair=actions.add_parser('allow-pending-build')
+    for command in (status,retry,repair):
+        command.add_argument('--config',type=Path,default=argparse.SUPPRESS,
+            help='deployment JSON (also accepted before the action)')
     repair.add_argument('--build-id',required=True)
     repair.add_argument('--manifest-sha256',required=True)
     repair.add_argument('--actor',required=True)
     args=parser.parse_args(arguments)
     try:
-        paths=ServerDeploymentConfiguration.load().runtime_paths
+        deployment=(ServerDeploymentConfiguration.load(args.config) if args.config is not None
+                    else ServerDeploymentConfiguration.load())
+        paths=deployment.runtime_paths
         with RuntimeProcessLock(paths.server_lock):
             owner=_RoundAdministration(paths.database)
             state=owner.get_round(args.cycle_id,args.round_number)

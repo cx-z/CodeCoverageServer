@@ -44,3 +44,14 @@ maintenance owners serialize pause/resume pairs across ordinary cleanup, final
 publication and retirement. Stopped failures remain failed and enter terminal
 archive audit rather than being converted into analysis success or a permanent
 recovery consumer. A reopened round retains its own queue/task identity.
+
+Deployment platform capabilities are fixed with the parent registry snapshot.
+The production worker revalidates OS/registry membership before trusted dispatch;
+Android-only execution has no developer-directory requirement or Xcode command.
+The scheduler, process-group termination and inherited runtime lease keep their
+existing ownership contract. See `docs/platform_deployment.md`.
+
+The process worker starts with the current server source root as its own cwd.
+A service launched from another directory still imports the matching worker;
+this does not require installing the package or setting PYTHONPATH, and does
+not change the main process cwd, registry snapshot or lock inheritance.

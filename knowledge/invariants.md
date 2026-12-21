@@ -212,3 +212,15 @@ Login/health/transport parsing are outside the coverage reader gate; socket I/O
 has a finite idle timeout. Excluding other-owner scratch requires durable identity
 proof, and unrelated reopened-round publications must not invalidate an old exact
 retirement journal.
+
+## Deployment capabilities
+
+- schema 2 explicitly chooses a nonempty implemented platform subset permitted by
+  the OS: macOS iOS/Android, Linux Android. Linux iOS, Go and unknown OSes reject.
+- Every configured project belongs to that fixed set; reducing it cannot delete,
+  reinterpret or migrate historical data. schema 1 keeps legacy macOS behavior.
+- Only enabled platform dependencies are prepared/executed. Schema 2 checks their
+  integrity/executability before runtime writes and never silently downgrades.
+- Receipt and child analysis use trusted project identity and the startup snapshot.
+  Diagnostic commands cannot bypass the configured selection. Packaging remains
+  an independent service/script; no build executor or queue belongs to this server.

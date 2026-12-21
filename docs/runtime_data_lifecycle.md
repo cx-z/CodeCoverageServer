@@ -94,6 +94,11 @@ python3 cleanup_runtime_data.py
 python3 cleanup_runtime_data.py --apply
 ```
 
+For a custom deployment, add `--config /absolute/private/server.json` to select
+the same runtime as the service. This applies to ordinary, Android-independent
+and MR-round cleanup modes. Omission retains `config/server.json`; an invalid
+explicit configuration fails without selecting another instance.
+
 Both modes emit one JSON object with scanned Cycle/Build/Run/generation counts, planned and actual item/byte totals by category, skipped reasons, total planned/released bytes, and the `dry_run` flag. Repeating apply is idempotent.
 
 Online status and manual triggering require an admin Session or operator compatibility Token; packaging and restricted iOS Run Tokens are rejected:

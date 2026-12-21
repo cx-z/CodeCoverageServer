@@ -20,6 +20,7 @@ from ioscoverage.lifecycle.runtime_lock import (
 )
 from ioscoverage.projects import ProjectRegistry, ProjectRegistryError
 from ioscoverage.runtime import RuntimeConfigurationError, RuntimePaths
+from ioscoverage.platforms import validated_platforms, validate_registry_platforms
 
 
 MAX_REGISTRY_SNAPSHOT_BYTES = 1024 * 1024
@@ -30,7 +31,8 @@ def parse_arguments(arguments=None) -> argparse.Namespace:
 
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--runtime-root", required=True)
-    parser.add_argument("--developer-dir", required=True)
+    parser.add_argument("--developer-dir")
+    parser.add_argument("--enabled-platforms", required=True)
     parser.add_argument("--cycle-id", required=True)
     return parser.parse_args(arguments)
 
@@ -56,12 +58,17 @@ def execute(arguments: argparse.Namespace) -> Mapping[str, object]:
             "project registry snapshot is invalid",
         ) from error
     registry = ProjectRegistry.from_document(registry_document)
+    enabled = validated_platforms(arguments.enabled_platforms.split(","))
+    validate_registry_platforms(registry, enabled)
+    if "ios" in enabled and not arguments.developer_dir:
+        raise ValueError("enabled iOS requires a developer directory")
     configuration = AnalysisConfiguration(
         database_path=paths.database,
         data_dir=paths.data_dir,
         analysis_root=paths.analysis_dir / "single-build",
         project_registry=registry,
-        developer_dir=Path(arguments.developer_dir).resolve(),
+        developer_dir=Path(arguments.developer_dir).resolve() if "ios" in enabled else None,
+        enabled_platforms=enabled,
         android_attempt_id=os.environ.get(ATTEMPT_ENV),
     )
     result = CycleAnalysisOrchestrator(configuration).analyze(arguments.cycle_id, round_number=(int(os.environ["COVERAGE_ROUND_NUMBER"]) if "COVERAGE_ROUND_NUMBER" in os.environ else None))
@@ -90,7 +97,7 @@ def main(arguments=None) -> int:
             "message": error.message,
         }
         exit_code = error.exit_code
-    except (ProjectRegistryError, RuntimeConfigurationError, RuntimeLockError) as error:
+    except (ProjectRegistryError, RuntimeConfigurationError, RuntimeLockError, ValueError) as error:
         payload = {
             "status": "failed",
             "stage": "snapshot",

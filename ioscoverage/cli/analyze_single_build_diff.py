@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """CLI entry point for one fixed single-Build changed-line analysis."""
 
+from ioscoverage.cli.analysis_configuration import load_analysis_configuration
+
 import argparse
 import json
 import sys
@@ -23,6 +25,7 @@ def parse_arguments(arguments: Optional[List[str]] = None) -> argparse.Namespace
         description="Intersect one completed iOS single-Build coverage export with its fixed Git diff."
     )
     parser.add_argument("--runtime-root", type=Path, required=True)
+    parser.add_argument("--config", type=Path, help="deployment JSON matching runtime-root")
     parser.add_argument("--cycle-id", required=True, help="registered Cycle UUID")
     parser.add_argument("--build-id", required=True, help="registered Build UUID")
     parser.add_argument(
@@ -36,7 +39,7 @@ def main(arguments: Optional[List[str]] = None) -> int:
 
     parsed = parse_arguments(arguments)
     try:
-        configuration = AnalysisConfiguration.for_runtime_root(parsed.runtime_root)
+        configuration = load_analysis_configuration(parsed.runtime_root, parsed.config)
         with RuntimeProcessLock(RuntimePaths.from_root(parsed.runtime_root).server_lock):
             result = SingleBuildDiffAnalyzer(configuration).analyze(
                 parsed.cycle_id, parsed.build_id, parsed.input_set_sha256

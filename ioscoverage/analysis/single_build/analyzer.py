@@ -26,6 +26,7 @@ from ioscoverage.storage.coverage_store import ARTIFACT_STORAGE_NAMES
 from ioscoverage.integrations.git_repository import GitRepository, GitRepositoryError
 from ioscoverage.projects import ProjectRegistry, ProjectRegistryError
 from ioscoverage.runtime import RuntimePaths
+from ioscoverage.platforms import IMPLEMENTED_PLATFORMS, validated_platforms
 from ioscoverage.storage.retained_evidence import (
     RetainedBuildEvidence,
     RetainedBuildEvidenceStore,
@@ -57,22 +58,35 @@ class AnalysisConfiguration:
     database_path: Path
     data_dir: Path
     analysis_root: Path
-    developer_dir: Path = DEFAULT_DEVELOPER_DIR
+    developer_dir: Optional[Path] = DEFAULT_DEVELOPER_DIR
     project_registry: Optional[ProjectRegistry] = None
     repository_path: Optional[Path] = None
     android_attempt_id: Optional[str] = None
+    enabled_platforms: frozenset = IMPLEMENTED_PLATFORMS
+
+    def __post_init__(self):
+        """Freeze the process selection even when callers supplied a mutable list."""
+        object.__setattr__(self, "enabled_platforms", validated_platforms(self.enabled_platforms))
 
     @classmethod
-    def for_runtime_root(cls, runtime_root: Path) -> "AnalysisConfiguration":
-        """Builds production analysis paths and registry from one runtime root."""
+    def for_runtime_root(cls, runtime_root: Path, enabled_platforms=IMPLEMENTED_PLATFORMS) -> "AnalysisConfiguration":
+        """Build fixed analysis paths with a caller-pinned capability selection."""
 
         paths = RuntimePaths.from_root(runtime_root)
+        enabled = validated_platforms(enabled_platforms)
         return cls(
             database_path=paths.database,
             data_dir=paths.data_dir,
             analysis_root=paths.analysis_dir / "single-build",
             project_registry=ProjectRegistry.load(paths.projects_file),
+            enabled_platforms=enabled,
+            developer_dir=DEFAULT_DEVELOPER_DIR if "ios" in enabled else None,
         )
+
+    def require_platform(self, platform: str) -> None:
+        """Guard dedicated engine commands before tools or staging are initialized."""
+        if platform not in self.enabled_platforms:
+            raise SingleBuildAnalysisError("platform_not_enabled", "analysis platform is not enabled")
 
     def project_repository(self, project: object) -> GitRepository:
         """Resolves a Cycle project without consulting HEAD, cwd, or source layout."""
@@ -143,6 +157,7 @@ class SingleBuildAnalyzer:
     ) -> AnalysisResult:
         """Runs or reuses one complete single-Build analysis transaction."""
 
+        self.configuration.require_platform("ios")
         started_at = self._utc_now()
         cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
         build_id = self._normalize_uuid(build_id, "build_id")
@@ -271,6 +286,10 @@ class SingleBuildAnalyzer:
                 raise SingleBuildAnalysisError("build_not_found", "build_id is not registered")
             build = dict(build_row)
             build["project"] = str(cycle["project"]) if "project" in cycle.keys() else "test-project"
+            if self.configuration.project_registry is not None:
+                definition = self.configuration.project_registry.require(build["project"])
+                if (definition.platform, definition.coverage_engine) != ("ios", "llvm"):
+                    raise SingleBuildAnalysisError("unsupported_coverage_engine", "LLVM requires an iOS project")
             if build["cycle_id"] != cycle_id:
                 raise SingleBuildAnalysisError(
                     "build_cycle_mismatch", "Build does not belong to the requested Cycle"

@@ -19,3 +19,8 @@ coveragectl normally receives a known `cycle_id` plus packaging Token. That scop
 Android schema 2 dispatches after Cycle.project validation to fixed apk/analysis_bundle roles, not Xcode. Binary APK package/version, fixed metadata, DEX inventory/probe class IDs, compiler/archive/source snapshots and Git/gitlink identities are checked before the existing atomic publication. D8 synthetic classes require explicit origin inventory; arbitrary exclusions are not accepted. Pending promotion rechecks schema/platform/app/variant/runtime identities; mismatches retain evidence. Production bundle schema and trusted-builder boundary: `docs/android_protocol.md`.
 
 For both platforms, crash recovery checks the complete existing orphan against the newly validated staging tree and re-fsyncs exact matches before inserting metadata. Conflicts are preserved. DEX binding uses actual getProbes call arguments rather than a scanned long constant. Pinned AGP COPY rules require exact instrumentation_exclusions; executable missing instrumentation fails. The signed-real-APK verifier is android_sdk/verification/verify_p1_server.py (test-only, temporary runtime).
+
+Deployment selection is enforced after trusted Cycle.project resolution and before
+platform material staging. Android-only storage has no Xcode validator; an iOS
+registration without an enabled, installed validator fails explicitly. This does
+not relax original byte/Git/UUID/APK/compiler evidence or replay contracts.

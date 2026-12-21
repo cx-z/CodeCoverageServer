@@ -154,7 +154,8 @@ class StartupTerminationTests(unittest.TestCase):
         scheduler.start.side_effect = KeyboardInterrupt
         scheduler.shutdown.return_value = True
         config = SimpleNamespace(analysis_scheduler=scheduler, runtime_cleanup_manager=manager,
-                                 repository_sync_service=repository, analysis_state_store=Mock(), logger=Mock())
+                                 repository_sync_service=repository, analysis_state_store=Mock(), logger=Mock(),
+                                 coverage_store=None)
         with self.assertRaises(KeyboardInterrupt):
             ProbeHTTPServer(("127.0.0.1", 0), config)
         scheduler.shutdown.assert_called_once()
@@ -164,7 +165,8 @@ class StartupTerminationTests(unittest.TestCase):
     def test_close_failure_still_attempts_other_owners(self):
         """One failed collaborator cannot skip analysis cancellation or silently release ownership."""
         config = SimpleNamespace(analysis_scheduler=Mock(), runtime_cleanup_manager=Mock(),
-                                 repository_sync_service=Mock(), analysis_state_store=Mock(), logger=Mock())
+                                 repository_sync_service=Mock(), analysis_state_store=Mock(), logger=Mock(),
+                                 coverage_store=None)
         config.analysis_scheduler.shutdown.return_value = True
         server = ProbeHTTPServer(("127.0.0.1", 0), config)
         config.runtime_cleanup_manager.shutdown.side_effect = RuntimeError("cleanup failed")

@@ -2,6 +2,10 @@
 
 服务端从仓库内的 `config/server.json` 读取唯一 runtime root。源码根目录用于定位这份非敏感配置，并作为显式相对路径配置的基准；不会推断未配置的数据目录或业务仓库，当前工作目录不参与运行路径选择。
 
+多平台新部署请先读 [按平台部署与同机独立打包](platform_deployment.md)：schema 2 显式选择平台，
+启动前验证 OS、注册表和分析依赖；Linux 仅 Android，Go 拒绝。本文的 schema 1 示例
+保留 macOS 兼容方式。`--config` 可指定独立部署 JSON，`--check-config` 执行只读预检。
+
 ## 初始化
 
 先创建本机配置。该文件被 Git 忽略，不应提交个人机器路径：
@@ -62,13 +66,13 @@ python3 server.py
 
 运行 `./stop_coverage_server.sh` 关闭后台服务。关闭脚本读取 macOS 原生参数边界验证进程属于当前 checkout，拒绝附着式执行参数和不支持的解释器选项，发送 SIGTERM 并最多等待 60 秒；超时返回错误，不发送 SIGKILL、不删除运行锁。端口被其他程序占用会拒绝操作。未运行时重复关闭可安全成功，非 8765 端口的诊断服务不在这两个脚本的管理范围内。启动和关闭期间 TERM/INT 只记录退出请求，启动清理中的受保护删除完成后再关闭资源并释放运行锁；就绪超时后仍可安全请求关闭，关闭超时不会强杀。进程检查命令有独立超时，中文终端不会改变日期解析。直接运行 `python3 server.py` 仍为前台诊断入口，可按 `Control-C` 停止。
 
-需要诊断参数时使用 `python3 server.py --help`；四个低频分析 CLI 仍需显式传同一个 `--runtime-root`，避免改变其机器可调用接口。
+需要诊断参数时使用 `python3 server.py --help`；四个低频分析 CLI 仍需显式传同一个 `--runtime-root`，并读取默认部署配置；隔离部署可传 `--config`，runtime 必须与该配置一致，不能绕过启用平台约束。
 
 ## 凭证
 
 浏览器使用平台账号的 HttpOnly Session，不读取机器 Token。`operator_token` 只保留完整管理员兼容能力；`packaging_token` 只允许已知 Cycle GET/PATCH 与 Build POST/GET；`run_upload_token` 只允许 probe 和 Run 上传；`gitlab_api_token` 只用于注册表内 GitLab 项目的 MR GET。原始 Session 与任何 Token都不得进入日志、HTML、SQLite 明文字段、Build manifest 或分析结果。
 
-operator、packaging 和 Run Token在首次启动时安全生成，之后跨重启复用，权限为 `0600`，且必须两两不同。GitLab Token不自动生成；缺失或失效只会使 MR URL查询失败，不影响服务启动、已有 Run上传与报告读取。首次部署用 `python3 manage_users.py create-admin --username <name>` 隐藏输入初始管理员密码。部署者写入 GitLab Token后应确保文件权限为 `0600`，且不要用会把内容写到终端或日志的诊断命令查看它。
+operator、packaging 和 Run Token在首次启动时安全生成，之后跨重启复用，权限为 `0600`，且必须两两不同。GitLab Token不自动生成；缺失或失效只会使 MR URL查询失败，不影响服务启动、已有 Run上传与报告读取。首次部署用 `python3 manage_users.py create-admin --username <name>` 隐藏输入初始管理员密码；服务使用自定义配置时，必须使用 `python3 manage_users.py --config /absolute/private/server.json create-admin --username <name>` 选择同一实例。清理、MR 轮次维护和 Mach-O 维护也支持相同的 `--config`，详见 [分平台部署说明](platform_deployment.md#运维命令选择同一实例)。部署者写入 GitLab Token后应确保文件权限为 `0600`，且不要用会把内容写到终端或日志的诊断命令查看它。
 
 ## 路径约束
 

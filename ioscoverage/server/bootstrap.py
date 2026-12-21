@@ -13,7 +13,7 @@ from typing import Callable, Optional
 from ioscoverage.analysis.process_orchestrator import ProcessCycleAnalysisOrchestrator
 from ioscoverage.analysis.scheduler import AnalysisScheduler
 from ioscoverage.integrations.gitlab_mr import GitLabMRClient
-from ioscoverage.integrations.xcode_artifacts import DEFAULT_DEVELOPER_DIR, ArtifactValidationError, XcodeArtifactValidator
+from ioscoverage.integrations.xcode_artifacts import DEFAULT_DEVELOPER_DIR, ArtifactValidationError
 from ioscoverage.projects import ProjectRegistry, ProjectRegistryError
 from ioscoverage.runtime import RuntimePaths, RuntimeConfigurationError
 from ioscoverage.server.config import *
@@ -21,6 +21,8 @@ from ioscoverage.server.deployment import (
     ServerDeploymentConfiguration,
     ServerDeploymentConfigurationError,
 )
+from ioscoverage.platforms import IMPLEMENTED_PLATFORMS, validated_platforms, validate_registry_platforms
+from ioscoverage.server.platform_dependencies import prepare_platform_dependencies
 from ioscoverage.server.http.server import ProbeHTTPServer
 from ioscoverage.server.mr_mark_observer import MRMarkObserver
 from ioscoverage.storage.mr_line_marks import MRLineMarkStore
@@ -72,11 +74,18 @@ def create_server(
     repository_sync_interval_seconds: float = DEFAULT_REPOSITORY_SYNC_INTERVAL_SECONDS,
     termination_requested: Optional[Callable[[], bool]] = None,
     ios_macho_compression: bool = False,
+    enabled_platforms=IMPLEMENTED_PLATFORMS,
+    strict_platform_dependencies: bool = False,
 ) -> ProbeHTTPServer:
     """Creates a server whose mutable paths and projects are startup-fixed."""
 
+    enabled_platforms = validated_platforms(enabled_platforms)
+    validate_registry_platforms(project_registry, enabled_platforms)
+    if ios_macho_compression and "ios" not in enabled_platforms:
+        raise ValueError("ios_macho_compression requires enabled iOS")
+    artifact_validator = prepare_platform_dependencies(
+        runtime_paths, enabled_platforms, developer_dir, strict_platform_dependencies)
     runtime_paths.prepare_directories()
-    artifact_validator = XcodeArtifactValidator(developer_dir or DEFAULT_DEVELOPER_DIR)
     retained_evidence_store = RetainedBuildEvidenceStore(runtime_paths.analysis_dir)
     from ioscoverage.integrations.macho_compression import MachOCompression
     compression = MachOCompression(
@@ -89,6 +98,7 @@ def create_server(
         macho_compression_observer=(lambda event: write_log(
             logger or logging.getLogger("ios_coverage_server"), "ios_macho_compression", **event
         )) if ios_macho_compression else None,
+        enabled_platforms=enabled_platforms,
     )
     analysis_state_store = coverage_store.analysis_state_store
     account_store = AccountStore(runtime_paths.database)
@@ -103,7 +113,8 @@ def create_server(
         process_orchestrator = ProcessCycleAnalysisOrchestrator(
             runtime_paths.root,
             project_registry.to_document(),
-            developer_dir or DEFAULT_DEVELOPER_DIR,
+            (developer_dir or DEFAULT_DEVELOPER_DIR) if "ios" in enabled_platforms else None,
+            enabled_platforms=enabled_platforms,
             diagnostic_finisher=diagnostics.finish_attempt if diagnostics is not None else finish_attempt,
             runtime_lock_descriptor=(
                 runtime_process_lock.lease_descriptor
@@ -191,6 +202,8 @@ def parse_arguments(arguments=None) -> argparse.Namespace:
     """Parses bounded operational limits; runtime root comes from server config."""
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=None, help="deployment JSON (default: config/server.json)")
+    parser.add_argument("--check-config", action="store_true", help="read-only platform, registry and dependency preflight")
     parser.add_argument("--host", default="0.0.0.0", help="listen address")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="listen port")
     parser.add_argument("--disable-mr-finalization",action="store_true",help="pause MR lifecycle writers while retaining archive readers and receipt gates")
@@ -210,12 +223,20 @@ def main() -> None:
     if not 1 <= arguments.max_file_mib <= 100 or not 1 <= arguments.max_run_mib <= 4096 or not 1 <= arguments.max_build_artifact_mib <= 4096:
         raise SystemExit("upload size limits are invalid")
     try:
-        deployment = ServerDeploymentConfiguration.load()
+        deployment = (ServerDeploymentConfiguration.load(arguments.config)
+                      if arguments.config is not None else ServerDeploymentConfiguration.load())
         paths = deployment.runtime_paths
-        paths.prepare_directories()
         registry = ProjectRegistry.load(paths.projects_file)
-    except (ServerDeploymentConfigurationError, RuntimeConfigurationError, ProjectRegistryError) as error:
+        deployment.validate_registry(registry)
+        prepare_platform_dependencies(paths, deployment.enabled_platforms, strict=deployment.schema_version == 2)
+    except (ServerDeploymentConfigurationError, RuntimeConfigurationError, ProjectRegistryError,
+            ArtifactValidationError, ValueError) as error:
         raise SystemExit(getattr(error, "message", str(error)))
+    if arguments.check_config:
+        print("Configuration valid: schema {}; platforms {}".format(
+            deployment.schema_version, ", ".join(sorted(deployment.enabled_platforms))))
+        return
+    paths.prepare_directories()
     operator_store = TokenStore(paths.operator_token)
     packaging_store = TokenStore(paths.packaging_token)
     run_store = TokenStore(paths.run_upload_token)
@@ -250,6 +271,8 @@ def main() -> None:
                 runtime_process_lock=runtime_lock, enable_runtime_cleanup=True,
                 anonymous_read=deployment.anonymous_read,
                 ios_macho_compression=deployment.ios_macho_compression,
+                enabled_platforms=deployment.enabled_platforms,
+                strict_platform_dependencies=deployment.schema_version == 2,
                 enable_mr_finalization=not arguments.disable_mr_finalization,
                 termination_requested=lambda: termination.requested,
             )

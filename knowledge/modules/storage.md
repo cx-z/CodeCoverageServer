@@ -299,3 +299,12 @@ optional exact `android-run-aggregation/1` marker in addition to existing metada
 Canonical original metadata, real Run rows, pending promotion, generation and
 original APK/class/source/exec retention keep their existing semantics; provenance
 neither creates source rows nor authorizes deleting them.
+
+## Deployment capabilities
+
+CoverageStore receives a fixed `enabled_platforms` frozenset and an optional iOS
+artifact validator. Registry inconsistency rejects before database initialization.
+Trusted `project_definition` gates receipt dispatch; iOS registration explicitly
+rejects an absent validator rather than substituting success. Android-only injects
+no Xcode validator or Mach-O converter. Build/Run schemas, byte proofs, replay and
+historical project bindings retain their existing meanings.

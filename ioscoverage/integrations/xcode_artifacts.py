@@ -66,6 +66,12 @@ class XcodeArtifactValidator:
             )
         self._run(["xcrun", "--find", "dwarfdump"], startup=True)
 
+    def validate_analysis_tools(self) -> None:
+        """Check schema-2 LLVM dependencies without reading or changing Build inputs."""
+        for tool in ("llvm-profdata", "llvm-cov"):
+            self._run(["xcrun", "--find", tool], startup=True)
+            self._run(["xcrun", tool, "--version"], startup=True)
+
     def validate(
         self,
         artifact_paths: Mapping[str, Path],

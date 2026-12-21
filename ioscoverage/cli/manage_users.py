@@ -18,11 +18,14 @@ def parse_arguments(arguments: Optional[Sequence[str]] = None) -> argparse.Names
     """Parses the bounded create-admin command without accepting passwords as arguments."""
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, help="deployment JSON (default: config/server.json)")
     subcommands = parser.add_subparsers(dest="command", required=True)
     create_admin = subcommands.add_parser(
         "create-admin", help="create one active administrator account"
     )
     create_admin.add_argument("--username", required=True)
+    create_admin.add_argument("--config", type=Path, default=argparse.SUPPRESS,
+                              help="deployment JSON (also accepted before create-admin)")
     return parser.parse_args(arguments)
 
 
@@ -37,7 +40,7 @@ def run(
 
     options = parse_arguments(arguments)
     try:
-        deployment = ServerDeploymentConfiguration.load(config_path)
+        deployment = ServerDeploymentConfiguration.load(options.config if options.config is not None else config_path)
         store = AccountStore(deployment.runtime_paths.database)
         password = password_reader("Password: ")
         confirmation = password_reader("Confirm password: ")

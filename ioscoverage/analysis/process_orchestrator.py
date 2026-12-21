@@ -19,6 +19,8 @@ from ioscoverage.analysis.orchestrator import (
 )
 from ioscoverage.lifecycle.analysis_diagnostics import ATTEMPT_ENV, finish_attempt, workspace
 from ioscoverage.lifecycle.runtime_lock import RUNTIME_LOCK_LEASE_FD_ENV
+from ioscoverage.platforms import IMPLEMENTED_PLATFORMS, validated_platforms
+from ioscoverage.source_paths import REPOSITORY_ROOT
 
 
 MAX_WORKER_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -34,12 +36,13 @@ class ProcessCycleAnalysisOrchestrator:
         self,
         runtime_root: Path,
         project_registry_document: Mapping[str, object],
-        developer_dir: Path,
+        developer_dir: Optional[Path],
         command_factory: Optional[Callable[[str], Sequence[str]]] = None,
         terminate_grace_seconds: float = TERMINATE_GRACE_SECONDS,
         kill_grace_seconds: float = KILL_GRACE_SECONDS,
         runtime_lock_descriptor: Optional[int] = None,
         diagnostic_finisher: Callable[..., None] = finish_attempt,
+        enabled_platforms=IMPLEMENTED_PLATFORMS,
     ):
         """Captures trusted startup configuration and an optional test command boundary."""
 
@@ -49,7 +52,8 @@ class ProcessCycleAnalysisOrchestrator:
         )
         if len(self.project_registry_json.encode("utf-8")) > MAX_REGISTRY_SNAPSHOT_BYTES:
             raise ValueError("project registry snapshot is too large")
-        self.developer_dir = developer_dir.resolve()
+        self.enabled_platforms = validated_platforms(enabled_platforms)
+        self.developer_dir = developer_dir.resolve() if developer_dir is not None and "ios" in self.enabled_platforms else None
         self.command_factory = command_factory or self._worker_command
         self.terminate_grace_seconds = max(0.0, terminate_grace_seconds)
         self.kill_grace_seconds = max(0.0, kill_grace_seconds)
@@ -130,6 +134,9 @@ class ProcessCycleAnalysisOrchestrator:
                     close_fds=True,
                     pass_fds=inherited_descriptors,
                     env=environment,
+                    # Resolve the installed worker from this checkout, regardless of
+                    # the service caller's cwd or an unrelated package at that path.
+                    cwd=REPOSITORY_ROOT,
                 )
             except OSError as error:
                 raise CycleAnalysisOrchestrationError(
@@ -265,11 +272,11 @@ class ProcessCycleAnalysisOrchestrator:
             "ioscoverage.analysis.process_worker",
             "--runtime-root",
             str(self.runtime_root),
-            "--developer-dir",
-            str(self.developer_dir),
+            "--enabled-platforms",
+            ",".join(sorted(self.enabled_platforms)),
             "--cycle-id",
             cycle_id,
-        )
+        ) + (("--developer-dir", str(self.developer_dir)) if self.developer_dir is not None else ())
 
     def _parse_response(self, stdout: str) -> Mapping[str, object]:
         """Accepts exactly one bounded JSON document from the private worker."""

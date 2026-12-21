@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """CLI entry point for one-click analysis of the latest ready Build in a Cycle."""
 
+from ioscoverage.cli.analysis_configuration import load_analysis_configuration
+
 import argparse
 import json
 from pathlib import Path
@@ -22,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Analyze all eligible immutable Build/Run inputs for one registered Cycle."
     )
     parser.add_argument("--runtime-root", type=Path, required=True)
+    parser.add_argument("--config", type=Path, help="deployment JSON matching runtime-root")
     parser.add_argument("--cycle-id", required=True, help="registered immutable Cycle UUID")
     return parser
 
@@ -31,7 +34,7 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
 
     parsed = build_parser().parse_args(arguments)
     try:
-        configuration = AnalysisConfiguration.for_runtime_root(parsed.runtime_root)
+        configuration = load_analysis_configuration(parsed.runtime_root, parsed.config)
         with RuntimeProcessLock(RuntimePaths.from_root(parsed.runtime_root).server_lock):
             result = CycleAnalysisOrchestrator(configuration).analyze(parsed.cycle_id)
     except (CycleAnalysisOrchestrationError, SingleBuildAnalysisError) as error:

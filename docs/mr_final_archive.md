@@ -126,6 +126,11 @@ python3 -m ioscoverage.cli.manage_mr_round CYCLE_UUID ROUND allow-pending-build 
   --build-id BUILD_UUID --manifest-sha256 EXACT_SHA256 --actor OPERATOR
 ```
 
+All actions also accept `--config /absolute/private/server.json` before or after
+the action. Use the same configuration as the service; omission retains the
+repository default, while an invalid explicit file fails without fallback.
+The runtime lock and round writes belong only to the selected instance.
+
 The last action permits only the matching cutoff pending identity and exact
 manifest. Registration still validates its original artifacts, Git and pending Run
 identity, updates the cutoff receipt set, and requests that round's analysis.

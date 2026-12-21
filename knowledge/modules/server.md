@@ -165,3 +165,14 @@ independently of installed analyzer availability. Authorization and public healt
 remain unchanged. Android optional schema-2 aggregation uses existing Run upload,
 strict format/metadata echoes and transactional scheduler wakeup; validation belongs
 to storage, never the HTTP handler. See `docs/android_protocol.md`.
+
+## Deployment platform selection
+
+`deployment.py` accepts strict schema 2 with a nonempty explicit platform list;
+schema 1 retains macOS legacy initialization. `platforms.py` owns implemented/OS
+selection and registry consistency. Linux rejects iOS even through schema 1; Go
+and unknown OSes reject. Bootstrap performs read-only checks before runtime writes
+and exposes `--config` / `--check-config`. `server/platform_dependencies.py` prepares
+only selected dependencies; schema 2 validates LLVM tools or Java 21/helper identity
+and executability. The fixed frozenset is injected into storage and the process
+adapter. No packaging execution/API is added. See [deployment](../../docs/platform_deployment.md).

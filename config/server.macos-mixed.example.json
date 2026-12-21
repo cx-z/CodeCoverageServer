@@ -1,0 +1,10 @@
+{
+  "schema_version": 2,
+  "runtime_root": "/opt/coverage/runtime-mixed",
+  "enabled_platforms": [
+    "ios",
+    "android"
+  ],
+  "anonymous_read": false,
+  "ios_macho_compression": false
+}

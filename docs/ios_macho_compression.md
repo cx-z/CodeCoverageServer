@@ -38,6 +38,8 @@ python3 compress_ios_macho.py --cycle-id <cycle-uuid> --build-id <build-uuid> --
 python3 compress_ios_macho.py --cycle-id <cycle-uuid> --build-id <build-uuid> --restore --apply
 ```
 
+自定义部署须在上述命令添加 `--config /absolute/private/server.json`，与服务使用相同配置。省略时读取默认 `config/server.json`；显式配置错误不回退。检查、压缩及恢复均使用所选实例的 runtime 和锁。
+
 每次只处理一份选定 Mach-O。命令核对 DB、manifest 和实际完整字节，拒绝路径软链接、文件硬链接及输入漂移，复用同一转换器并重新验证后原子替换。压缩/恢复均不写数据库，不改变文件路径和逻辑身份。恢复使用 `--nopreserveHFSCompression`，验证普通表示及完整字节后替换；重复压缩/恢复可安全跳过。JSON 输出包含状态/原因、逻辑大小和转换前后分配量；dry-run 不预测压缩率。
 
 维护命令不能在运行中的服务上批量替换文件。安排维护时需正常停止所有 runtime 持有者，执行精确目标，核对报告后正常启动。开关部署与存量 apply 是独立动作，开发验收不会自动执行它们。

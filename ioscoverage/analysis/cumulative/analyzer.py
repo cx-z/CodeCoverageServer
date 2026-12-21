@@ -108,6 +108,7 @@ class CycleCoverageAnalyzer:
     ) -> CycleCoverageResult:
         """Validates, maps, accumulates, and atomically publishes one Cycle snapshot."""
 
+        self.configuration.require_platform("ios")
         started_at = self._utc_now()
         cycle_id = self._normalize_uuid(cycle_id, "cycle_id")
         current_build_id = self._normalize_uuid(current_build_id, "current_build_id")

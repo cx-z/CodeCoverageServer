@@ -14,6 +14,8 @@
 
 Android 源码默认在相对服务端根目录的 `../android_sdk`；不采用此布局时设置 `COVERAGE_ANDROID_SDK_ROOT`。相对覆盖值仍以服务端仓库根目录解析。Java、Xcode 等系统工具保留既有版本和身份校验；相对路径不取消这些要求。
 
+服务、诊断及管理员/清理/MR 轮次/Mach-O 运维命令可用 `--config` 选择同一部署 JSON；省略时读取仓库默认配置，显式错误不回退到其他实例。生产分析子进程单独将 cwd 固定到服务端源码根，避免调用者 cwd 或同名包影响 worker 导入；主进程 cwd 和配置的仓库相对路径规则不变。
+
 ## 结果引用
 
 新 `results.json` 的 `output_directory` 和调度状态的结果路径相对于 `analysis/`，例如 `cycle-coverage/<cycle>/<build>/<input-sha>`。数据位置不参与文件内容身份，不因外层目录重命名改写历史结果。

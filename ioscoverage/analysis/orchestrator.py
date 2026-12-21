@@ -94,11 +94,15 @@ class CycleAnalysisOrchestrator:
             snapshot = self._load_snapshot(cycle_id, round_number)
             if self.configuration.project_registry is not None:
                 definition = self.configuration.project_registry.require(snapshot["cycle"]["project"])
+                if definition.platform not in self.configuration.enabled_platforms:
+                    raise CycleAnalysisOrchestrationError("engine_dispatch", "platform_not_enabled", "project platform is not enabled")
                 if (definition.platform, definition.coverage_engine) == ("android", "jacoco"):
                     from ioscoverage.analysis.android.analyzer import AndroidCycleAnalyzer
                     return AndroidCycleAnalyzer(self.configuration).analyze(snapshot)
                 if (definition.platform, definition.coverage_engine) != ("ios", "llvm"):
                     raise CycleAnalysisOrchestrationError("engine_dispatch", "unsupported_coverage_engine", "Unsupported project engine")
+            elif "ios" not in self.configuration.enabled_platforms:
+                raise CycleAnalysisOrchestrationError("engine_dispatch", "platform_not_enabled", "iOS analysis is not enabled")
             if any(build.get("platform", "ios") != "ios" or build.get("coverage_engine", "llvm") != "llvm" for build in snapshot["builds"]):
                 raise CycleAnalysisOrchestrationError("engine_dispatch", "unsupported_coverage_engine", "Build engine is unsupported by LLVM analysis")
             # Android owns its own publication staging. Only LLVM needs this workspace.

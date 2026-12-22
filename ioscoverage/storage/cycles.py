@@ -261,6 +261,19 @@ class CycleStoreMixin:
         if row is None:
             raise CoverageStoreError("cycle_not_found", "cycle_id is not registered")
         return self._project_cycle_row(row)
+    def get_cycle_statuses(self, cycle_ids: List[str]) -> Dict[str, str]:
+        """Reads only lifecycle labels for the requested monitoring page."""
+
+        if not cycle_ids:
+            return {}
+        placeholders = ",".join("?" for _ in cycle_ids)
+        with self._database() as connection:
+            rows = connection.execute(
+                "SELECT id,status FROM coverage_cycles WHERE id IN (" + placeholders + ")",
+                cycle_ids,
+            ).fetchall()
+        return {row["id"]: row["status"] for row in rows}
+
     def get_current_build_readiness(self, cycle_id: str) -> Optional[str]:
         """Reads current-head package and Run availability in one SQLite snapshot."""
 

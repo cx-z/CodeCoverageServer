@@ -95,6 +95,9 @@ class MemoryRoutesMixin:
             if values.get('view') == 'cycles':
                 listings = CycleMemoryView(reader).list(offset=int(values.get('offset',0)),
                                                         limit=int(values.get('limit',100)), **cycle_filters)
+                statuses = self.config.coverage_store.get_cycle_statuses([cycle['id'] for cycle in listings['cycles']])
+                for cycle in listings['cycles']:
+                    cycle['cycle_status'] = statuses.get(cycle['id'])
             else:
                 listings = dict(tasks=reader.list_records(instance=values.get('instance'), project=values.get('project'),
                                         platform=values.get('platform'), result=values.get('result'),

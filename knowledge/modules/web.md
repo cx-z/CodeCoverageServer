@@ -93,7 +93,10 @@ archives keep their separate no-report wording.
 
 `templates/memory.html` and `static/memory.{css,js}` are a data-free admin shell. The Cycle workbench exposes its Memory Monitoring link only for an admin Session. `static/memory_charts.js`, inlined before the page controller by `assets.py`, owns the shared SVG display model, local-time/MB/GB axes, legends, hover/keyboard inspection and optional threshold scale. The same-origin API supplies bounded peak-preserving curves and stage/context summaries; actual run changes and invalid samples break lines. Hidden tabs pause polling, and generation checks prevent stale list/detail requests from replacing newer selections. Scope and permission owner: [memory](memory.md).
 
-The monitoring list defaults to one row per Cycle (`?view=cycles`). Selecting a
+The monitoring list defaults to one row per Cycle (`?view=cycles`). Archived
+Cycles show `Archived` in the list's status column using the current `cycle_status`;
+active Cycles keep their latest execution label. Individual execution outcomes
+remain available in the technical details. Selecting a
 Cycle shows its retained execution timeline and aggregate observations; individual
 execution inspection, stage paging, raw export and task-scoped diagnostics sit in
 a collapsed disclosure. Cycle details refresh at most every five seconds during

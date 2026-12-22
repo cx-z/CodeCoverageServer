@@ -14,7 +14,7 @@
     auxiliary:{title:'Auxiliary processes',description:'Verified service descendants · excludes analysis groups'}
   };
   const labels={recording:'Recording',complete:'Complete',degraded:'Partial data',interrupted:'Interrupted',not_collected:'Not collected',disabled:'Disabled',
-    success_recomputed:'Completed',success_reused:'Reused',analysis_cancelled:'Cancelled'};
+    success_recomputed:'Completed',success_reused:'Reused',analysis_cancelled:'Cancelled',archived:'Archived'};
   function element(tag,className,value) {
     const node=document.createElement(tag);if(className)node.className=className;if(value!==undefined)node.textContent=value;return node;
   }
@@ -90,8 +90,9 @@
       row.taskButton.textContent=cycle.project||'Unknown project';
       row.taskButton.setAttribute('aria-label',`View Cycle memory for ${cycle.project||'unknown project'}, Cycle ${short(cycle.id)}`);
       cells[0].replaceChildren(row.taskButton,element('span','cell-secondary mono',`Cycle ${short(cycle.id)}`));cells[0].title=cycle.id;
-      const result=element('span','badge');badge(result,cycle.active_attempts?'recording':cycle.result||'interrupted',cycle.active_attempts?'Analyzing':cycle.result?readable(cycle.result):'Observation interrupted');
-      cells[1].replaceChildren(result,element('span','cell-secondary',`${cycle.platform==='ios'?'iOS / LLVM':cycle.platform==='android'?'Android / JaCoCo':cycle.platform||'Unknown'} · latest execution`));
+      const archived=cycle.cycle_status==='archived';
+      const result=element('span','badge');badge(result,archived?'archived':cycle.active_attempts?'recording':cycle.result||'interrupted',archived?'Archived':cycle.active_attempts?'Analyzing':cycle.result?readable(cycle.result):'Observation interrupted');
+      cells[1].replaceChildren(result,element('span','cell-secondary',`${cycle.platform==='ios'?'iOS / LLVM':cycle.platform==='android'?'Android / JaCoCo':cycle.platform||'Unknown'}${archived?'':' · latest execution'}`));
       cellLine(cells[2],charts.bytes(summary?.footprint?.peak_bytes),`RSS ${charts.bytes(summary?.rss?.peak_bytes)}`);
       cellLine(cells[3],sampled?duration(summary.footprint.warning.total_seconds):'Not observed',sampled?`Limit ${duration(summary.footprint.limit.total_seconds)}`:'');
       const quality=element('span','badge');badge(quality,cycle.status);

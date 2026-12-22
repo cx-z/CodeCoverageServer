@@ -95,6 +95,21 @@ test('old unknown history does not hide the latest completed result',async()=>{
   assert.equal(result,'Completed');
 });
 
+test('archived Cycle replaces the latest outcome and reopening restores it on polling',async()=>{
+  const archived={...cycle('a'),cycle_status:'archived',result:'current_build_not_found',
+    attempts:[{id:'execution-a',started:1,ended:2,result:'current_build_not_found'}]};
+  const p=await page([archived,cycle('b')]);
+  const cells=p.$('tasks').children[0].cellsList;
+  assert.equal(cells[1].children[0].textContent,'Archived');
+  assert.equal(cells[1].children[1].textContent,'iOS / LLVM');
+  assert.equal(p.$('tasks').children[1].cellsList[1].children[0].textContent,'Completed');
+  p.$('tasks').children[0].taskButton.onclick();p.requests.shift().resolve(archived);await flush();
+  assert.match(p.$('execution-picker').children[1].textContent,/current build not found/);
+  p.poll();p.requests.shift().resolve({cycles:[{...archived,cycle_status:'active'}],total:1});await flush();
+  assert.equal(cells[1].children[0].textContent,'current build not found');
+  assert.equal(cells[1].children[1].textContent,'iOS / LLVM · latest execution');
+});
+
 test('polling updates execution text from live to interrupted without changing its identity',async()=>{
   const live={...cycle('a'),result:null,ended:null,active_attempts:1,observation_state:'recording',
     attempts:[{id:'execution-a',started:1,ended:null,result:null,generation:3,observation_state:'recording'}]};

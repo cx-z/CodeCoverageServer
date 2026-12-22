@@ -75,6 +75,12 @@ render the UI with explicit time/memory axes and preserved observation gaps. CLI
 `memory_monitor.py` uses the common selected deployment, performs no dependency
 assembly and never creates an absent catalog or acquires server.lock.
 
+The Cycle list route adds `cycle_status` using one indexed storage query for only
+the current page's Cycle IDs. Archived Cycles display `Archived` instead of the
+latest execution outcome; reopening restores normal execution labels on polling.
+Collector records, result filters and individual execution details retain their
+original outcomes. This label needs no archive files or coverage report reads.
+
 Android independent/formal boundary spans modify the real analyzer source and
 therefore honestly create new policy-source identities and potential fixed/raw
 object coexistence; the source inventory is unchanged. Sampling on/off in one

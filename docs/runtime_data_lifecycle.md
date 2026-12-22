@@ -111,3 +111,7 @@ POST /api/v1/maintenance/cleanup
 POST accepts no body or transfer coding and returns HTTP 202 immediately. Status is process-local and contains only aggregate counts, byte totals, timestamps, the active/last trigger (`startup`, `periodic`, or `manual`), an optional pending manual trigger, at most 20 skipped-item samples, and a bounded error. It never includes credentials or managed file paths. Shutdown cancels an online cleanup that is still waiting for analysis or the mutation guard. Once the destructive guard is acquired, shutdown lets quarantine validation and deletion complete instead of interrupting it. Production Cycle analysis runs in a dedicated process group; SIGTERM enters coordinated shutdown, which terminates that group and joins the scheduler within a bounded grace period. `server.lock` is released only after termination is confirmed. SIGKILL or a crash merely closes the parent descriptor: surviving analysis processes retain their inherited lease, so another server or offline cleanup still cannot overlap them.
 
 Deleted raw inputs are not recoverable through the server and are not retained for re-analysis after future algorithm changes. Back up the runtime root separately if that capability is required.
+
+## Independent monitoring retention
+
+Optional memory samples/catalog live only in `logs/memory/` and have their own quota/retention owner. Ordinary coverage cleanup gains no monitoring-based deletion or group-liveness authority; collector never obtains the runtime lease. Details: [memory monitoring](memory_monitoring.md).

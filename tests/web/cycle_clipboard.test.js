@@ -17,6 +17,7 @@ function workbench(clipboard, legacyResult = true) {
       tag, children: [], style: {}, handlers: {}, hidden: true,
       get classList() { return {contains: name => (this.className || '').split(' ').includes(name)}; },
       append(...items) { this.children.push(...items); },
+      contains(target) { return this===target || this.children.some(child=>child.contains(target)); },
       replaceChildren(...items) { this.children = items; },
       addEventListener(event, handler) { this.handlers[event] = handler; },
       focus() { document.activeElement = this; },
@@ -25,6 +26,8 @@ function workbench(clipboard, legacyResult = true) {
     };
   }
   document = {
+    handlers: {},
+    addEventListener(event, handler) { this.handlers[event]=handler; },
     createElement: element,
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, element('div'));
@@ -45,12 +48,49 @@ function workbench(clipboard, legacyResult = true) {
   document.activeElement = focused;
   const context = vm.createContext({
     document, navigator: {clipboard}, fetch: () => new Promise(() => {}),
+    location: {assign() {}},
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, {callback, delay}); return id; },
     clearTimeout(id) { timers.delete(id); }
   });
   vm.runInContext(source, context);
   return {context, document, focused, copied, timers, status: document.getElementById('copy-status')};
 }
+
+test('memory navigation is available only to administrators and hides on logout', () => {
+  const page=workbench(undefined);
+  const link=page.document.getElementById('admin-memory');
+  const tools=page.document.getElementById('admin-tools');
+  assert.equal(link.hidden,true);
+  vm.runInContext("showAuthenticated({username:'admin',role:'admin'})",page.context);
+  assert.equal(link.hidden,false);
+  assert.equal(tools.hidden,false);
+  tools.open=true;
+  vm.runInContext("showAuthenticated({username:'developer',role:'developer'})",page.context);
+  assert.equal(link.hidden,true);
+  assert.equal(tools.hidden,true);
+  assert.equal(tools.open,false);
+  vm.runInContext("showAuthenticated({username:'admin',role:'admin'})",page.context);
+  vm.runInContext('redirectToLogin()',page.context);
+  assert.equal(link.hidden,true);
+  assert.equal(tools.hidden,true);
+  assert.equal(page.document.getElementById('admin-users').hidden,true);
+});
+
+test('admin tools dismisses outside and restores focus on Escape', () => {
+  const page=workbench(undefined);
+  const tools=page.document.getElementById('admin-tools');
+  tools.open=true;
+  page.document.handlers.click({target:tools});
+  assert.equal(tools.open,true);
+  page.document.handlers.click({target:page.focused});
+  assert.equal(tools.open,false);
+  tools.open=true;
+  let prevented=false;
+  page.document.handlers.keydown({key:'Escape',preventDefault(){prevented=true;}});
+  assert.equal(tools.open,false);
+  assert.equal(prevented,true);
+  assert.equal(page.document.activeElement,page.document.getElementById('admin-tools-toggle'));
+});
 
 test('LAN HTTP without Clipboard API copies through both actual button handlers', async () => {
   const page = workbench(undefined);

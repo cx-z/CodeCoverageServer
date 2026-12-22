@@ -39,3 +39,7 @@ same deployment parser. Explicit configuration never falls back; omission keeps
 the repository default. User and round subcommands accept the option before or
 after the action. Cleanup modes and exact round/Mach-O maintenance retain their
 existing selected-runtime lock, audit-plan and immutable evidence requirements.
+
+## Memory operations
+
+`memory_monitor.py` delegates to `cli.memory_monitor`: selected `--config`, read-only status/list/detail and streaming JSON/CSV/offline HTML exports, plus an explicitly expiring local-owner diagnostic for an existing task. It never prepares platform dependencies, creates a missing catalog or obtains the business lock. [Guide](../../docs/memory_monitoring.md).

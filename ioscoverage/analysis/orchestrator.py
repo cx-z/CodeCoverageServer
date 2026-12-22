@@ -3,6 +3,8 @@
 
 from ioscoverage.storage.profile_format import payload_name
 
+from ioscoverage.memory.events import observed, span, fact
+
 import hashlib
 import json
 import os
@@ -82,6 +84,7 @@ class CycleAnalysisOrchestrator:
             configuration.analysis_root.parent
         )
 
+    @observed("orchestration")
     def analyze(self, cycle_id: str, round_number=None) -> CycleAnalysisOrchestrationResult:
         """Runs or reuses the complete immutable analysis selected from one DB snapshot."""
 
@@ -92,13 +95,17 @@ class CycleAnalysisOrchestrator:
         stage = "snapshot"
         try:
             snapshot = self._load_snapshot(cycle_id, round_number)
+            self._observe_snapshot(snapshot)
             if self.configuration.project_registry is not None:
                 definition = self.configuration.project_registry.require(snapshot["cycle"]["project"])
                 if definition.platform not in self.configuration.enabled_platforms:
                     raise CycleAnalysisOrchestrationError("engine_dispatch", "platform_not_enabled", "project platform is not enabled")
                 if (definition.platform, definition.coverage_engine) == ("android", "jacoco"):
                     from ioscoverage.analysis.android.analyzer import AndroidCycleAnalyzer
-                    return AndroidCycleAnalyzer(self.configuration).analyze(snapshot)
+                    with span('android_python_unclassified'):
+                        result = AndroidCycleAnalyzer(self.configuration).analyze(snapshot)
+                    fact(reused=getattr(result, "idempotent_replay", None), input_fingerprint=getattr(result, "orchestration_input_sha256", None))
+                    return result
                 if (definition.platform, definition.coverage_engine) != ("ios", "llvm"):
                     raise CycleAnalysisOrchestrationError("engine_dispatch", "unsupported_coverage_engine", "Unsupported project engine")
             elif "ios" not in self.configuration.enabled_platforms:
@@ -125,13 +132,16 @@ class CycleAnalysisOrchestrator:
             self._validate_selected_files(selection)
             manifest = self._build_manifest(snapshot, selection)
             identity_sha = self._json_sha256(manifest)
+            fact(input_fingerprint=identity_sha, history_build_count=max(0, len(selection["selected_builds"])-1))
             manifest["orchestration_input_sha256"] = identity_sha
             final_dir = self.analysis_root / cycle_id / identity_sha
             if final_dir.exists():
                 summary = self._validate_existing_result(final_dir, manifest, identity_sha)
                 shutil.rmtree(str(staging_dir), ignore_errors=True)
+                fact(reused=True)
                 return CycleAnalysisOrchestrationResult(identity_sha, final_dir, summary, True)
 
+            fact(reused=False)
             stage = "single_build"
             build_results = []
             build_inputs: Dict[str, str] = {}
@@ -139,7 +149,8 @@ class CycleAnalysisOrchestrator:
                 build_id = str(item["build"]["id"])
                 run_ids = [str(run["id"]) for run in item["runs"]]
                 try:
-                    result = self.single_build_analyzer.analyze(cycle_id, build_id, run_ids)
+                    with span("ios_build:" + build_id):
+                        result = self.single_build_analyzer.analyze(cycle_id, build_id, run_ids)
                 except SingleBuildAnalysisError as error:
                     failure_stage = (
                         "run_validation"
@@ -204,35 +215,36 @@ class CycleAnalysisOrchestrator:
             )
 
             stage = "publication"
-            self._write_json(staging_dir / "manifest.json", manifest)
-            self._write_json(
-                staging_dir / "selected-builds.json", selection["builds_document"]
-            )
-            self._write_json(
-                staging_dir / "selected-runs.json", selection["runs_document"]
-            )
-            self._write_json(staging_dir / "results.json", results)
-            self._write_json(staging_dir / "summary.json", summary)
-            completion = {
-                "schema_version": ORCHESTRATION_SCHEMA_VERSION,
-                "status": "complete",
-                "orchestration_input_sha256": identity_sha,
-                "completed_at": completed_at,
-                "outputs": self._directory_file_identity(staging_dir),
-            }
-            self._write_json(staging_dir / "complete.json", completion)
-            self._fsync_directory(staging_dir)
-            final_dir.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.rename(str(staging_dir), str(final_dir))
-            except OSError:
-                if not final_dir.exists():
-                    raise
-                existing = self._validate_existing_result(final_dir, manifest, identity_sha)
-                shutil.rmtree(str(staging_dir), ignore_errors=True)
-                return CycleAnalysisOrchestrationResult(identity_sha, final_dir, existing, True)
-            self._fsync_directory(final_dir.parent)
-            return CycleAnalysisOrchestrationResult(identity_sha, final_dir, summary, False)
+            with span("ios_result_publication"):
+                self._write_json(staging_dir / "manifest.json", manifest)
+                self._write_json(
+                    staging_dir / "selected-builds.json", selection["builds_document"]
+                )
+                self._write_json(
+                    staging_dir / "selected-runs.json", selection["runs_document"]
+                )
+                self._write_json(staging_dir / "results.json", results)
+                self._write_json(staging_dir / "summary.json", summary)
+                completion = {
+                    "schema_version": ORCHESTRATION_SCHEMA_VERSION,
+                    "status": "complete",
+                    "orchestration_input_sha256": identity_sha,
+                    "completed_at": completed_at,
+                    "outputs": self._directory_file_identity(staging_dir),
+                }
+                self._write_json(staging_dir / "complete.json", completion)
+                self._fsync_directory(staging_dir)
+                final_dir.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.rename(str(staging_dir), str(final_dir))
+                except OSError:
+                    if not final_dir.exists():
+                        raise
+                    existing = self._validate_existing_result(final_dir, manifest, identity_sha)
+                    shutil.rmtree(str(staging_dir), ignore_errors=True)
+                    return CycleAnalysisOrchestrationResult(identity_sha, final_dir, existing, True)
+                self._fsync_directory(final_dir.parent)
+                return CycleAnalysisOrchestrationResult(identity_sha, final_dir, summary, False)
         except CycleAnalysisOrchestrationError as error:
             self._publish_failure(staging_dir, cycle_id, identity_sha, error)
             raise
@@ -246,6 +258,17 @@ class CycleAnalysisOrchestrator:
             self._publish_failure(staging_dir, cycle_id, identity_sha, wrapped)
             raise wrapped from error
 
+    @staticmethod
+    def _observe_snapshot(snapshot):
+        """Reuse already-loaded facts; incomplete diagnostic metadata cannot fail analysis."""
+        try:
+            fact(build_count=len(snapshot.get('builds', [])), run_count=len(snapshot.get('runs', [])),
+                 payload_bytes=sum(int(r.get('profraw_size') or r.get('payload_size') or 0)
+                                   for r in snapshot.get('runs', [])))
+        except (TypeError, ValueError, AttributeError):
+            pass
+
+    @observed("snapshot_input_validation")
     def _load_snapshot(self, cycle_id: str, round_number=None) -> Dict[str, object]:
         """Reads Cycle, Builds, and Runs in one read-only SQLite transaction."""
 
@@ -312,6 +335,7 @@ class CycleAnalysisOrchestrator:
         finally:
             connection.close()
 
+    @observed("ios_independent_pass")
     def _publish_independent_evidence(self, snapshot, staging_dir):
         """Refreshes eligible Builds despite a missing/untested current formal Build.
 
@@ -348,6 +372,7 @@ class CycleAnalysisOrchestrator:
                 "independent_build", failure["error"], "Independent Build coverage analysis failed"
             )
 
+    @observed("input_selection")
     def _select_inputs(self, snapshot: Mapping[str, object]) -> Dict[str, object]:
         """Selects the current Build and all eligible historical Builds deterministically."""
 
@@ -450,6 +475,7 @@ class CycleAnalysisOrchestrator:
             },
         }
 
+    @observed("input_files_validation")
     def _validate_selected_files(self, selection: Mapping[str, object]) -> None:
         """Freezes selected manifest, metadata, and profraw identities before analysis."""
 
@@ -641,6 +667,7 @@ class CycleAnalysisOrchestrator:
             "summary": {"size": summary_size, "sha256": summary_sha},
         }
 
+    @observed("result_reuse")
     def _validate_existing_result(
         self, directory: Path, manifest: Mapping[str, object], identity_sha: str
     ) -> Mapping[str, object]:

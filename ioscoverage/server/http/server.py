@@ -34,6 +34,8 @@ class ProbeHTTPServer(ThreadingHTTPServer):
         self._termination_requested = termination_requested or (lambda: False)
         super().__init__(server_address, ProbeRequestHandler)
         try:
+            if getattr(self.config, "memory_monitor", None) is not None and not self._termination_requested():
+                self.config.memory_monitor.start()
             if not self._termination_requested() and self.config.runtime_cleanup_manager is not None:
                 self.config.analysis_state_store.recover_interrupted()
                 self.config.runtime_cleanup_manager.run_startup_cleanup()
@@ -88,6 +90,13 @@ class ProbeHTTPServer(ThreadingHTTPServer):
             if getattr(store, "macho_compression", None) is not None:
                 with store.maintenance_guard():
                     store.macho_compression = None
+            # Monitoring is stopped only after original business owners have returned.
+            # Its failure cannot change successful/failed business teardown semantics.
+            if getattr(self.config, "memory_monitor", None) is not None:
+                try:
+                    self.config.memory_monitor.shutdown()
+                except Exception:
+                    pass
             super().server_close()
         if errors:
             raise errors[0]

@@ -5,6 +5,7 @@ import threading
 from collections import deque
 from typing import Callable, Deque, Dict, Optional, Set
 
+from ioscoverage.memory.events import execution
 from ioscoverage.storage.analysis_state import AnalysisStateStore
 from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrationError
 
@@ -213,10 +214,11 @@ class AnalysisScheduler:
                     continue
                 try:
                     orchestrator = self.orchestrator_factory()
-                    if owner['round_number'] == 1 and owner['lifecycle']=='active':
-                        result = orchestrator.analyze(owner['cycle_id'])
-                    else:
-                        result = orchestrator.analyze(owner['cycle_id'],round_number=owner['round_number'])
+                    with execution(generation, owner):
+                        if owner['round_number'] == 1 and owner['lifecycle']=='active':
+                            result = orchestrator.analyze(owner['cycle_id'])
+                        else:
+                            result = orchestrator.analyze(owner['cycle_id'],round_number=owner['round_number'])
                     state = task_state.complete_success(
                         cycle_id, generation, self._result_document(result)
                     )

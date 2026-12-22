@@ -304,3 +304,7 @@ changing the service cwd or injecting PYTHONPATH. Thus the private `-m` worker
 imports the matching checkout even when the service starts elsewhere or the
 caller cwd contains an unrelated package. Process-group and inherited-lease
 ownership retain their existing owners.
+
+## Memory side channel
+
+The scheduler passes the actually claimed generation/round through a context-local observation boundary. Each real process creation registers its existing attempt/PGID with the optional monitor; only the original owner confirms group termination. Explicit iOS, Android independent/formal, and tool spans leave command/coverage output fields unchanged. Android analyzer source spans still participate in the original policy_sources identity and may create fresh fixed/raw/formal objects. Details: [memory](memory.md).

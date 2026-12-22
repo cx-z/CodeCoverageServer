@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
+from ioscoverage.memory.events import observed, span, clean_environment
 from ioscoverage.lifecycle.runtime_lock import inherited_runtime_lock_descriptors
 
 
@@ -24,6 +25,7 @@ class EvidenceCommandRunner:
         self.records: List[Dict[str, object]] = []
         self._automatic_index = 0
 
+    @observed("external_command")
     def run(
         self,
         label: str,
@@ -42,14 +44,19 @@ class EvidenceCommandRunner:
         if stdout_path.exists() or stderr_path.exists():
             raise ValueError("command evidence filename already exists")
 
-        environment = dict(os.environ)
+        environment = clean_environment(dict(os.environ))
         tool_environment = {"DEVELOPER_DIR": str(self.developer_dir)} if self.developer_dir is not None else {}
         environment.pop("DEVELOPER_DIR", None)
         environment.update(tool_environment)
         inherited_descriptors = inherited_runtime_lock_descriptors()
         started_at = self._utc_now()
-        stdout_text = ""
-        stderr_text = ""
+        with span("tool:" + label):
+            return self._execute_command(label, arguments, stdout_filename, timeout_seconds, stdout_path, stderr_path,
+                                         stdout_name, stderr_name, environment, tool_environment, inherited_descriptors, started_at)
+
+    def _execute_command(self, label, arguments, stdout_filename, timeout_seconds, stdout_path, stderr_path,
+                         stdout_name, stderr_name, environment, tool_environment, inherited_descriptors, started_at):
+        stdout_text = stderr_text = ""
         timed_out = False
         exit_code = 127
         try:

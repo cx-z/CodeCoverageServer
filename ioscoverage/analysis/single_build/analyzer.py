@@ -3,6 +3,8 @@
 
 from ioscoverage.storage.profile_format import payload_name
 
+from ioscoverage.memory.events import observed
+
 import hashlib
 import json
 import os
@@ -152,6 +154,7 @@ class SingleBuildAnalyzer:
             configuration.analysis_root.parent
         )
 
+    @observed("ios_build_analysis")
     def analyze(
         self, cycle_id: str, build_id: str, run_ids: Sequence[str]
     ) -> AnalysisResult:

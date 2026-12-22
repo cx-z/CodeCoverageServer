@@ -43,6 +43,7 @@ ioscoverage/
     mapping/{coverage_export,source_region}.py
   integrations/                fixed external-tool boundaries
   cli/                         diagnostic CLI presentation
+  memory/                      optional independent observer, native metrics, bounded telemetry and readers
   lifecycle/                   runtime lock, safe cleanup, and in-process cleanup timer
 ```
 
@@ -101,3 +102,5 @@ service objects hold no mutable shared caches. Session/metrics maps each own a
 lock; tool execution has a server-owned eight-slot budget.
 
 `cli/analysis_configuration.py` binds diagnostic runtime/registry identity to the administrator deployment JSON before constructing the pure analysis configuration. The analysis layer does not load service configuration or HTTP state. Linux systemd templates and operator boundaries are documented in `docs/platform_deployment.md`.
+
+Optional memory observation is composed after dependency preparation and before startup cleanup; it owns no business lease or termination decision. Its independent monitoring catalog is never part of coverage evidence. See [memory](modules/memory.md).

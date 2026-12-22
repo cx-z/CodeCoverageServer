@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Memory monitoring</title><style>__INLINE_CSS__</style></head>
+<body>
+<header class="site-header"><div class="page header-inner"><a class="back-link" href="/cycles/">← Cycles</a><span class="admin-label">ADMIN / OBSERVABILITY</span></div></header>
+<main class="page">
+  <div class="page-heading"><div><p class="eyebrow">SERVER INSIGHTS</p><h1>Memory monitoring</h1><p class="page-description">See how memory changes across the server, host and Cycle analyses.</p></div><div class="live-controls"><span id="health-badge" class="badge neutral">Connecting</span><button id="pause" type="button" class="quiet-button">Pause updates</button><button id="refresh" type="button">Refresh</button></div></div>
+  <p id="status" class="update-status" role="status">Loading memory observations…</p><p id="page-error" class="notice error-notice" role="alert" hidden></p>
+  <section class="metrics-grid" aria-label="Current memory overview">
+    <article class="metric-card"><span class="metric-label">Host capacity</span><strong id="host-total">—</strong><span id="host-description" class="metric-description">Physical capacity</span></article>
+    <article class="metric-card"><span class="metric-label">Main server · RSS</span><strong id="main-rss">—</strong><span id="main-footprint" class="metric-description">Physical footprint —</span></article>
+    <article class="metric-card"><span class="metric-label">Collector · RSS</span><strong id="collector-rss">—</strong><span id="collector-cpu" class="metric-description">CPU measurement pending</span></article>
+    <article class="metric-card"><span class="metric-label">Active analysis attempts</span><strong id="active-tasks">—</strong><span id="active-description" class="metric-description">Single analysis worker</span></article>
+  </section>
+  <section aria-labelledby="overview-heading"><div class="section-heading"><div><h2 id="overview-heading">Memory over time</h2><p class="muted">Hover for exact values. Use arrow keys to inspect a focused chart.</p></div><label class="inline-label">Show <select id="overview-window"><option value="300">Last 5 minutes</option><option value="900">Last 15 minutes</option><option value="1800" selected>Last 30 minutes</option></select></label></div>
+    <div id="overview-curves" class="chart-grid"><article id="chart-main" class="panel"></article><article id="chart-host" class="panel"></article><article id="chart-collector" class="panel"></article><article id="chart-auxiliary" class="panel"></article></div>
+    <div class="overview-footer"><span id="range">No retained data yet</span><span id="storage"></span></div>
+    <p class="measurement-note">RSS and physical footprint are different measurements. Host totals and process totals should not be added together. Gray intervals indicate gaps.</p>
+    <details class="panel technical-details"><summary>Collector health and host details</summary><pre id="overview-summary"></pre></details>
+  </section>
+  <section class="panel attempts-panel" aria-labelledby="attempts-heading"><div class="section-heading"><div><h2 id="attempts-heading">Cycle analyses</h2><p class="muted">One row per Cycle · all retained matching executions grouped together.</p></div><span id="task-count" class="subtle-tag">0 Cycles</span></div>
+    <form id="filters" class="filter-bar"><label>Project <input name="project" maxlength="96" placeholder="All projects"></label><label>Platform <select name="platform"><option value="">All platforms</option><option value="ios">iOS</option><option value="android">Android</option></select></label><label>Result <input name="result" maxlength="96" placeholder="All results"></label><label>Started from <input name="since" type="datetime-local"></label><label>Started to <input name="until" type="datetime-local"></label><button type="submit" class="secondary-button">Apply filters</button></form>
+    <div class="table-scroll"><table><thead><tr><th>Project / Cycle</th><th>Platform / latest analysis</th><th>Cycle sampled peak</th><th>Above warning / limit</th><th>Analysis time / quality</th><th>Latest input snapshot</th></tr></thead><tbody id="tasks"></tbody></table></div>
+    <div id="tasks-empty" class="empty-state" hidden><strong>No Cycle observations yet</strong><p>A Cycle appears when its first real analysis runs with monitoring enabled.</p></div>
+    <div class="pagination"><span id="page-label">Page 1</span><div><button id="previous" type="button" class="quiet-button" disabled>Previous</button><button id="next" type="button" class="quiet-button" disabled>Next</button></div></div>
+  </section>
+  <section id="cycle-detail" class="cycle-detail" hidden aria-labelledby="cycle-heading">
+    <div class="section-heading"><div><p class="eyebrow">SELECTED CYCLE</p><h2 id="cycle-heading">Cycle memory</h2><p id="cycle-identity" class="muted mono"></p></div><span id="cycle-state" class="badge neutral"></span></div>
+    <p id="cycle-status" class="update-status" role="status"></p>
+    <div id="cycle-content" hidden><div id="cycle-metrics" class="metrics-grid"></div><div id="cycle-curve" class="panel"></div><p id="cycle-quality" class="notice"></p><p class="cycle-links"><a id="cycle-report" href="/cycles/">Open Cycle report →</a><span class="muted">Cycle curves refresh every 5 seconds. Sampled peaks do not prove a strict memory limit.</span></p></div>
+    <details id="execution-details" class="panel execution-details"><summary>Individual executions and technical details</summary><p class="muted">Each execution, stage and raw sample remains available for troubleshooting and AI analysis.</p><label>Execution <select id="execution-picker"><option value="">Choose an execution to inspect</option></select></label><div class="pagination"><span id="execution-count"></span><div><span id="execution-page"></span><button id="previous-executions" class="quiet-button" type="button">Previous executions</button><button id="next-executions" class="quiet-button" type="button">Next executions</button></div></div>
+  <section id="detail" class="attempt-detail" hidden aria-labelledby="detail-heading"><div class="section-heading"><div><p class="eyebrow">SELECTED ATTEMPT</p><h2 id="detail-heading">Attempt detail</h2><p id="detail-identity" class="muted mono"></p></div><span id="detail-state" class="badge neutral"></span></div><p id="detail-status" class="update-status" role="status"></p>
+    <div id="detail-content" hidden>
+    <div id="detail-metrics" class="metrics-grid"></div>
+    <div class="panel" id="task-curve"></div><div class="panel" id="main-curve"></div>
+    <div id="gaps" class="notice"></div>
+    <section class="panel"><div class="section-heading"><div><h3>Stages</h3><p class="muted">Intervals and sampled peaks for this attempt. Stages without valid samples stay unavailable.</p></div><span id="stage-page" class="subtle-tag"></span></div><div class="table-scroll"><table class="stages-table"><thead><tr><th>Stage</th><th>Started</th><th>Duration</th><th>Footprint peak</th><th>Quality</th></tr></thead><tbody id="stages"></tbody></table></div><div class="pagination"><span id="stage-empty" class="muted"></span><div><button id="previous-stages" type="button" class="quiet-button">Previous stages</button><button id="more-stages" type="button" class="quiet-button">Next stages</button></div></div></section>
+    <section class="panel tools-panel"><div><h3>Export observations</h3><p class="muted">Download this attempt's summary, raw samples or offline chart.</p><nav id="exports" class="export-links" aria-label="Export formats"></nav></div><div><h3>Short diagnostic</h3><p class="muted">Sample this running attempt at 250 ms. The diagnostic expires automatically.</p><form id="diagnostic" class="diagnostic-form"><label>Duration (seconds)<input name="seconds" type="number" min="1" max="900" value="60" required></label><button id="diagnostic-submit" type="submit">Start diagnostic</button></form><p id="diagnostic-state" class="muted" role="status"></p></div></section>
+    <details class="panel technical-details"><summary>Technical details and raw summary</summary><pre id="summary"></pre></details>
+    </div>
+  </section>
+    </details>
+  </section>
+  <footer class="page-footer">Sampled peaks are observations, not a strict memory limit guarantee. Preflight and historical attempts are not backfilled. The scheduler remains single-worker.</footer>
+</main><script>__INLINE_SCRIPT__</script></body></html>

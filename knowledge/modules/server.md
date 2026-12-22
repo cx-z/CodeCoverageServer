@@ -176,3 +176,7 @@ and exposes `--config` / `--check-config`. `server/platform_dependencies.py` pre
 only selected dependencies; schema 2 validates LLVM tools or Java 21/helper identity
 and executability. The fixed frozenset is injected into storage and the process
 adapter. No packaging execution/API is added. See [deployment](../../docs/platform_deployment.md).
+
+## Memory observation
+
+The optional strict deployment section and server-owned collector lifecycle are documented in [memory](memory.md). `/admin/memory/` and `/api/v1/admin/memory` require an administrator Web Session, including downloads and same-origin diagnostic writes; anonymous report access and operator compatibility do not apply.

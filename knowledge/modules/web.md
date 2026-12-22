@@ -18,6 +18,14 @@ The server routes call these renderers. `/login/` defaults to login and switches
 
 Both Cycle ID copy controls use the same browser helper in `static/cycles.js`: prefer the Clipboard API, then use a selected temporary textarea with `execCommand('copy')` when the API is unavailable (including LAN HTTP) or rejects the write. The temporary field is removed and focus restored even on failure. The workbench announces success or a manual-copy fallback through a fixed bottom status notice that stays visible while scrolling. Success lasts three seconds, failure eight seconds; each result replaces the previous dismissal timer. It never reports success when both copy methods fail.
 
+The Cycle header groups Memory Monitoring and Manage Users inside an admin-only
+Admin tools disclosure, separate from account identity, API Key and Log Out.
+Native `details/summary` supplies keyboard disclosure; outside clicks dismiss it,
+and Escape closes it and restores focus to its summary. Role changes and login
+redirects close and hide the group. The popover uses the page's light/dark tokens
+and stays anchored within the account toolbar at narrow widths. Authorization
+remains owned by the existing destination routes.
+
 The Cycle report shell reads the latest MR presentation through a same-origin Cycle-scoped read endpoint. Its file list, summary and source rows share one issued snapshot; presentation changes invalidate selections and in-flight details. Formal Build identity and report time remain separately labeled. When MR and Build base/start/head refs all match, the page shows only the primary coverage ratio; a different diff retains the separately labeled formal percentage. This also avoids duplicate ratios while legacy formal results await reanalysis. With a successful report, the MR percentage uses its own `covered / (covered + uncovered)` counts, including after commit updates; a zero denominator remains empty. Mapped MR counts never acquire the old compiled denominator. Non-MR Cycles keep formal report rendering. Closed/merged MRs and temporarily unavailable projections also preserve formal report browsing via an independent `/report` read with an explicit fallback notice. Expired details join any active refresh and retry the requested file once, including same-ID recreation, without overriding a newer click. Browser regressions: `tests/web/cycle_report.test.js`.
 
 Cycles without a successful report can render a verified `diff_only` snapshot with `report: null`. The page labels absent packages separately from pending/failed Build analysis, leaves coverage percentage/report time empty, and never claims Build evidence. Summary refresh and detail binding tolerate the later transition to a first formal report.
@@ -80,3 +88,17 @@ Coverage-unavailable archives label the final evidence as unverifiable, rather
 than claiming a successful report never existed. Unknown/null results remain
 read only and retain their visible failure notice; ordinary never-tested
 archives keep their separate no-report wording.
+
+## Memory administrator view
+
+`templates/memory.html` and `static/memory.{css,js}` are a data-free admin shell. The Cycle workbench exposes its Memory Monitoring link only for an admin Session. `static/memory_charts.js`, inlined before the page controller by `assets.py`, owns the shared SVG display model, local-time/MB/GB axes, legends, hover/keyboard inspection and optional threshold scale. The same-origin API supplies bounded peak-preserving curves and stage/context summaries; actual run changes and invalid samples break lines. Hidden tabs pause polling, and generation checks prevent stale list/detail requests from replacing newer selections. Scope and permission owner: [memory](memory.md).
+
+The monitoring list defaults to one row per Cycle (`?view=cycles`). Selecting a
+Cycle shows its retained execution timeline and aggregate observations; individual
+execution inspection, stage paging, raw export and task-scoped diagnostics sit in
+a collapsed disclosure. Cycle details refresh at most every five seconds during
+ordinary polling. Cycle and execution requests have separate generation tokens;
+changing Cycle/filter hides previous execution controls before new data arrives.
+Execution picker refresh keys include observation state, so polling updates live
+to interrupted labels even when execution identity, result and generation stay
+unchanged, while preserving the selected execution.

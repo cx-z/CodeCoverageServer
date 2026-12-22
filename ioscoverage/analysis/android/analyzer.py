@@ -1,5 +1,6 @@
 """Same-Build Android analysis, fixed diff and immutable production report publication."""
 
+from ioscoverage.memory.events import span, fact, observed
 from datetime import datetime,timezone
 import hashlib
 import json
@@ -54,7 +55,8 @@ class AndroidCycleAnalyzer:
             if build['artifact_state'] != 'ready' or not any(r['build_id'] == build['id'] and r['state'] == 'uploaded'
                     and r['analyzable'] and not r['error_message'] for r in snapshot['runs']):
                 continue
-            result = self._analyze({**snapshot,'cycle':{**cycle,'head_sha':build['git_sha']},'builds':[build]},independent=True)
+            with span('android_independent'):
+                result = self._analyze({**snapshot,'cycle':{**cycle,'head_sha':build['git_sha']},'builds':[build]},independent=True)
             directory = result.output_directory
             inputs = json.loads((directory/'inputs.json').read_bytes())
             entries.append(dict(directory=directory,build_id=build['id'],git_sha=build['git_sha'],
@@ -71,8 +73,11 @@ class AndroidCycleAnalyzer:
         manifest = json.loads(selected['manifest_json'])
         history = [e for e in entries if e['build_id'] != selected['id'] and all(e['manifest'][k] == manifest[k]
                    for k in ('variant','application_id','process_scope','scope_policy','jacoco_version'))]
-        return self._analyze(snapshot,historical=history)
+        fact(history_build_count=len(history))
+        with span('android_formal'):
+            return self._analyze(snapshot,historical=history)
 
+    @observed("android_python_unclassified")
     def _analyze(self,snapshot,historical=(),independent=False):
         """Derive one immutable result, encoding structures only after proof calculation."""
         from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrationError,CycleAnalysisOrchestrationResult
@@ -81,6 +86,7 @@ class AndroidCycleAnalyzer:
             java,home,engine = toolchain.load(self.configuration.database_path.parent.parent)
         except (OSError,ValueError,KeyError):
             raise CycleAnalysisOrchestrationError("engine_dispatch","android_analysis_not_available","Android helper installation is unavailable or invalid")
+        fact(tool_fingerprint=identity(engine))
         candidates = [b for b in snapshot["builds"] if b["artifact_state"] == "ready" and b["git_sha"] == cycle["head_sha"]]
         if not candidates:
             raise CycleAnalysisOrchestrationError("build_selection","current_build_not_found","No ready current Android Build")
@@ -150,6 +156,7 @@ class AndroidCycleAnalyzer:
                     inputs['source_projection'] = SOURCE_PROJECTION
                 raw = resolve(store,inputs)
             result_sha = identity(inputs)
+            fact(input_fingerprint=result_sha)
             final_cycle = (self.root / 'android-build' / cycle['id'] / build['id'] / result_sha if independent else
                            self.root / "cycle-coverage" / cycle["id"] / build["id"] / result_sha)
             final_orchestration = self.root / "cycle-latest" / cycle["id"] / result_sha
@@ -346,6 +353,7 @@ class AndroidCycleAnalyzer:
         failure.mkdir(exist_ok=True)
         staging.rename(failure / staging.name)
 
+    @observed("android_publication")
     def _finish(self,staging,cycle_directory,orchestration_directory,summary,result_sha):
         """Complete a verified Cycle publication, including post-rename crash recovery."""
         from ioscoverage.analysis.orchestrator import CycleAnalysisOrchestrationResult

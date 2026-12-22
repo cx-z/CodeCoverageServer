@@ -8,6 +8,8 @@ import time
 import copy
 import logging
 import sqlite3
+from contextlib import ExitStack
+from ioscoverage.memory.events import span
 from concurrent.futures import Future
 from contextlib import nullcontext
 from collections import OrderedDict
@@ -550,13 +552,15 @@ class MergeRequestCoverageResolver:
             presentation = MergeRequestPresentation(repository, definition, self.coverage_store, line_state)
             residency = dict(android_coordinates=presentation.android_raw_coordinates(
                 cycle_id, page_diff, dict.fromkeys(item['build_id'] for item in independent))) if android else {}
-            evidence = self.report_store.get_mr_evidence(cycle_id, report, independent, **validation, **residency)
+            with span("report_evidence_selection_load"):
+                evidence = self.report_store.get_mr_evidence(cycle_id, report, independent, **validation, **residency)
             # Keep report-reader errors on their original fallback boundary.
             published = self.report_store.get_mr_report_snapshot(cycle_id, report, **validation)
             try:
                 projection_options = {"exact_formal": True} if matching_refs and not android else {}
-                snapshot = presentation.project(cycle_id, page_diff, evidence,
-                    {"build_id": report["current_build_id"], **published}, **projection_options)
+                with span("report_projection"):
+                    snapshot = presentation.project(cycle_id, page_diff, evidence,
+                        {"build_id": report["current_build_id"], **published}, **projection_options)
             except LOCAL_ERRORS as error:
                 raise CoverageReportError("mr_data_unavailable", "Current MR Git data is unavailable") from error
             snapshot = {**snapshot, "coverage_updated_at": self._coverage_updated_at(report, evidence)}
@@ -665,12 +669,16 @@ class MergeRequestCoverageResolver:
         cache = self._mark_presentations if derived else self._presentations
         with self._presentation_lock:
             if derived and input_key in cache:
+                if getattr(self, "memory_monitor", None):
+                    self.memory_monitor.send("counter", label="report_hot_hit")
                 return input_key, cache[input_key][1]
             current = self._presentation_inputs.get(input_key) if not derived else None
             if current is not None:
                 issued_id, retry_at = current
                 cached = cache.get(issued_id)
                 if cached is not None and (retry_at is None or time.monotonic() < retry_at):
+                    if getattr(self, "memory_monitor", None):
+                        self.memory_monitor.send("counter", label="report_hot_hit")
                     return issued_id, cached[1]
             pending = self._projection_pending.get(input_key)
             owner = pending is None
@@ -678,34 +686,43 @@ class MergeRequestCoverageResolver:
                 pending = Future()
                 self._projection_pending[input_key] = pending
         if not owner:
-            return pending.result()
+            with span("report_future_wait", getattr(self, "memory_monitor", None)):
+                if getattr(self, "memory_monitor", None):
+                    self.memory_monitor.send("counter", label="report_future_wait")
+                return pending.result()
         try:
-            with self._projection_slots:
-                snapshot = create_snapshot()
-                alias = None
-                if isinstance(snapshot, tuple):
-                    snapshot, alias = snapshot
-                if derived:
-                    # The overlay key already binds a content-hashed base snapshot
-                    # and the durable revision. Share untouched immutable rows.
-                    issued_id = input_key
-                else:
-                    encoded = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
-                    snapshot = json.loads(encoded)
-                    issued_id = hashlib.sha256(((alias or input_key) + ":" + encoded).encode()).hexdigest()
-            with self._presentation_lock:
-                cache.setdefault(issued_id, (scope, snapshot))
-                if not derived:
-                    retry_at = time.monotonic() + 15 if snapshot.get("retryable") else None
-                    self._presentation_inputs[input_key] = (issued_id, retry_at)
-                    if alias is not None and alias not in self._projection_pending:
-                        self._presentation_inputs.setdefault(alias, (issued_id, retry_at))
-                while len(cache) > 8:
-                    removed_id, _ = cache.popitem(last=False)
+            with span("report_cold_owner", getattr(self, "memory_monitor", None)):
+                with ExitStack() as slots:
+                    with span("report_slot_wait"):
+                        slots.enter_context(self._projection_slots)
+                    with span("report_evidence_load_and_projection"):
+                        snapshot = create_snapshot()
+                    alias = None
+                    if isinstance(snapshot, tuple):
+                        snapshot, alias = snapshot
+                    if derived:
+                        # The overlay key already binds a content-hashed base snapshot
+                        # and the durable revision. Share untouched immutable rows.
+                        issued_id = input_key
+                    else:
+                        with span("report_serialization"):
+                            encoded = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+                            snapshot = json.loads(encoded)
+                        issued_id = hashlib.sha256(((alias or input_key) + ":" + encoded).encode()).hexdigest()
+            with span("report_cache_publish", getattr(self, "memory_monitor", None)):
+                with self._presentation_lock:
+                    cache.setdefault(issued_id, (scope, snapshot))
                     if not derived:
-                        self._presentation_inputs = {key: value for key, value in self._presentation_inputs.items()
-                                                     if value[0] != removed_id}
-            pending.set_result((issued_id, snapshot))
+                        retry_at = time.monotonic() + 15 if snapshot.get("retryable") else None
+                        self._presentation_inputs[input_key] = (issued_id, retry_at)
+                        if alias is not None and alias not in self._projection_pending:
+                            self._presentation_inputs.setdefault(alias, (issued_id, retry_at))
+                    while len(cache) > 8:
+                        removed_id, _ = cache.popitem(last=False)
+                        if not derived:
+                            self._presentation_inputs = {key: value for key, value in self._presentation_inputs.items()
+                                                         if value[0] != removed_id}
+                pending.set_result((issued_id, snapshot))
             return issued_id, snapshot
         except BaseException as error:
             pending.set_exception(error)

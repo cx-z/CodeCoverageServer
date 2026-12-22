@@ -1,5 +1,7 @@
 """Bounded round finalization through the existing MR projection and scheduler owners."""
 
+from ioscoverage.memory.events import observed
+
 import copy
 import hashlib
 import json
@@ -25,6 +27,7 @@ class MRFinalizer:
         from ioscoverage.lifecycle.mr_retirement import MRRoundRetirement
         self.retirement=MRRoundRetirement(RuntimePaths.from_root(store.data_dir.parent))
 
+    @observed("mr_final_archive")
     def finalize(self, cycle_id, number, *, cancelled=lambda:False, cancellation_event=None):
         """Blocked obligations retain every dependency; no timeout authorizes publication."""
         # Both maintenance owners accept an Event-like cancellation boundary.
@@ -53,6 +56,7 @@ class MRFinalizer:
             if paused:
                 self.scheduler.resume()
 
+    @observed("mr_retirement")
     def retire(self,cycle_id,number,*,cancellation_event=None):
         """Retry independently from GitLab: archived rounds already have a fixed keeper."""
         return self.retirement.run_online(cycle_id,number,self.runtime_lock,self.scheduler,self.store,cancellation_event,self.critical_work)

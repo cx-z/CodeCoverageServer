@@ -1,5 +1,7 @@
 """Bounded system-tool conversion of a verified Mach-O's filesystem representation."""
 
+from ioscoverage.memory.events import observed
+
 import ctypes
 import hashlib
 import os
@@ -34,6 +36,7 @@ class MachOCompression:
 
         self.lease_descriptors = tuple(lease_descriptors)
 
+    @observed("macho_compression")
     def convert(self, path: Path, size: int, sha256: str, work_root: Path, *, restore=False):
         """Verify a private candidate, then atomically replace only its representation."""
 

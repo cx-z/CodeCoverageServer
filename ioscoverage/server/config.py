@@ -52,3 +52,4 @@ class ProbeConfig:
     report_store: Optional[CoverageReportStore] = None
     merge_request_coverage_resolver: Optional[MergeRequestCoverageResolver] = None
     repository_sync_service: Optional[RepositorySyncService] = None
+    memory_monitor: Optional[object] = None

@@ -14,5 +14,31 @@
     .status-message { margin:10px 0; } code { user-select:all; }
     #copy-status { position:fixed; z-index:1000; bottom:calc(24px + env(safe-area-inset-bottom,0px)); left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100vw - 32px); margin:0; padding:14px 20px; border:1px solid var(--blue); border-radius:10px; background:var(--panel); color:var(--blue); box-shadow:0 8px 30px #0003; font-weight:650; overflow-wrap:anywhere; }
     #copy-status.error { border-color:var(--red); color:var(--red); }
-    #identity { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    #identity { display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+    .account-info { display:flex; flex-direction:column; gap:1px; min-width:0; }
+    #current-user { font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+    #current-role { color:var(--muted); font-size:10px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
+    .account-tools { display:flex; gap:8px; align-items:center; padding-left:18px; border-left:1px solid var(--line); }
+    .account-tools button, .admin-tools summary { min-height:38px; padding:8px 11px; font-size:13px; line-height:20px; white-space:nowrap; }
+    .account-tools #api-keys-open { border-color:var(--line); color:var(--text); font-weight:550; }
+    .account-tools #logout { border-color:transparent; color:var(--muted); font-weight:550; }
+    .account-tools button:hover { background:var(--bg); }
+    .admin-tools { position:relative; }
+    .admin-tools summary { display:flex; align-items:center; gap:7px; list-style:none; border:1px solid var(--line); border-radius:8px; color:var(--text); background:var(--bg); font-weight:600; cursor:pointer; user-select:none; }
+    .admin-tools summary::-webkit-details-marker { display:none; }
+    .admin-tools summary:hover, .admin-tools[open] summary { border-color:var(--blue); color:var(--blue); }
+    .admin-tools svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
+    .admin-tools .admin-chevron { width:14px; height:14px; color:var(--muted); }
+    .admin-tools[open] .admin-chevron { transform:rotate(180deg); }
+    .admin-menu { position:absolute; z-index:50; top:calc(100% + 10px); right:0; width:304px; max-width:calc(100vw - 32px); padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 36px #0002,0 2px 6px #0001; }
+    .admin-menu-label { margin:6px 10px 8px; color:var(--muted); font-size:9px; font-weight:650; letter-spacing:.12em; }
+    .admin-menu a { display:flex; align-items:center; gap:11px; padding:12px 10px; color:var(--text); text-decoration:none; border-radius:7px; }
+    .admin-menu a:hover, .admin-menu a:focus-visible { background:var(--bg); color:var(--blue); }
+    .admin-item-icon { display:grid; place-items:center; width:34px; height:34px; border:1px solid var(--line); border-radius:8px; color:var(--blue); background:var(--bg); flex-shrink:0; }
+    .admin-menu strong { display:block; font-size:13px; font-weight:600; }
+    .admin-menu small { display:block; margin-top:2px; font-size:10px; color:var(--muted); }
+    .admin-item-arrow { margin-left:auto; color:var(--muted); }
+    .account-tools :is(button,summary,a):focus-visible { outline:2px solid var(--blue); outline-offset:3px; }
+    @media (max-width:600px) { #identity { width:100%; gap:12px; } .account-tools { position:relative; padding-left:0; border-left:0; margin-left:auto; } .admin-tools { position:static; } }
+    @media (max-width:400px) { .account-info { width:100%; } .account-tools { margin-left:0; width:100%; justify-content:space-between; } }
     @media (max-width:700px) { table { min-width:900px; } th:nth-child(3),td:nth-child(3),th:nth-child(6),td:nth-child(6) { display:none; } }

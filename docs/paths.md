@@ -31,3 +31,5 @@ Android 源码默认在相对服务端根目录的 `../android_sdk`；不采用�
 3. 从新位置启动，检查健康、报告和 MR 接口。无需改写历史结果。
 
 若先搬迁了运行中的源码，必须重启旧进程：Python 已加载模块保留旧 `__file__`。日常启动器从仓库根用相对 `server.py` 启动，新实例可通过真实 cwd 被安全停机脚本识别；历史绝对启动参数的旧实例仍须精确核对身份后正常停止，不能按端口强杀。
+
+Memory observation uses the same selected RuntimePaths under `logs/memory/`. Its collector also uses the matching interpreter and fixed source-root cwd. The local CLI accepts `--config`; neither a failed config nor absent catalog falls back to another runtime/port. The private local socket is instance-specific and located by that runtime’s active descriptor. See [memory monitoring](memory_monitoring.md).

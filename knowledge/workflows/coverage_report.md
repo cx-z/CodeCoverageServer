@@ -274,3 +274,5 @@ has necessarily updated local round state. Reopening/version drift fails closed.
 Previously issued live file identities expire on local archival; Cycle details
 must also present the archive's identity and cannot receive a summary in place
 of a stale file response.
+
+The optional memory side channel observes cold owners, slot waits, evidence/projection/serialization and cache publication, while distinguishing hot hits and shared-Future waits. These are intervals on the shared main-process curve, never independent per-request RSS. It preserves the existing Future/two-slot/cache owners. See [memory](../modules/memory.md).

@@ -61,6 +61,7 @@ See [architecture](architecture.md) for allowed dependencies and [invariants](in
 | --- | --- |
 | MCP tools, user tokens, strict schemas, paging or line marks | `modules/server.md`, `modules/storage.md`, `workflows/coverage_report.md`; exact contract in `docs/mcp.md` |
 | macOS/Linux platform selection, dependency preflight or same-host independent packaging | `modules/server.md`, `modules/analysis.md`, `modules/tools.md`; operator guide `docs/platform_deployment.md` |
+| Memory peaks, collector, diagnostics, quotas, admin memory view | `modules/memory.md`, `modules/analysis.md`, `workflows/automatic_analysis.md`, `workflows/coverage_report.md`; operator guide `docs/memory_monitoring.md` |
 | Service startup, HTTP route, auth, multipart, error or logging | `modules/server.md`, then the relevant workflow |
 | Accounts, Sessions, packaging scope or user-Cycle visibility | `modules/server.md`, `modules/storage.md`, `workflows/cycle_creation.md`; exact matrix in `docs/api.md` |
 | Current MR manual unreachable marks | `workflows/coverage_report.md`, `workflows/repository_sync.md`, `modules/storage.md`, `modules/server.md`, `modules/web.md` |

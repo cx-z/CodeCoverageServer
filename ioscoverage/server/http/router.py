@@ -13,6 +13,7 @@ from ioscoverage.server.http.multipart import MultipartMixin
 from ioscoverage.server.http.request import RequestMixin
 from ioscoverage.server.http.request_logging import RequestLoggingMixin
 from ioscoverage.server.http.response import ResponseMixin
+from ioscoverage.server.http.routes.memory import MemoryRoutesMixin
 from ioscoverage.server.http.routes.analysis import AnalysisRoutesMixin
 from ioscoverage.server.http.routes.accounts import AccountRoutesMixin
 from ioscoverage.server.http.routes.builds import BuildRoutesMixin
@@ -48,6 +49,7 @@ class ProbeRequestHandler(
     BuildRoutesMixin,
     RunRoutesMixin,
     AnalysisRoutesMixin,
+    MemoryRoutesMixin,
     ReportRoutesMixin,
     IntegrationRoutesMixin,
     MaintenanceRoutesMixin,
@@ -71,6 +73,14 @@ class ProbeRequestHandler(
 
         self._begin_request()
         path = urlsplit(self.path).path
+        memory_cycle = re.fullmatch(r"/api/v1/admin/memory/cycles/([a-zA-Z0-9_-]{1,96})", path)
+        if memory_cycle:
+            self._handle_memory(memory_cycle.group(1), 'cycle')
+            return
+        memory_match = re.fullmatch(r"/api/v1/admin/memory/tasks/([a-zA-Z0-9_-]{1,96})(?:/(curve|export))?", path)
+        if path in ('/admin/memory/', '/api/v1/admin/memory') or memory_match:
+            self._handle_memory(*(memory_match.groups() if memory_match else ()))
+            return
         if path == "/mcp":
             self._handle_mcp()
             return
@@ -180,6 +190,10 @@ class ProbeRequestHandler(
 
         self._begin_request()
         path = urlsplit(self.path).path
+        memory_match = re.fullmatch(r"/api/v1/admin/memory/tasks/([a-zA-Z0-9_-]{1,96})/diagnostic", path)
+        if memory_match:
+            self._handle_memory(memory_match.group(1), 'diagnostic')
+            return
         if path == "/mcp":
             self._handle_mcp()
             return

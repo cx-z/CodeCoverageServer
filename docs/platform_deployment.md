@@ -138,3 +138,7 @@ SQLite，也不能复制部分历史表/材料冒充迁移。升级前停写并�
 回退代码时恢复兼容配置及一致数据版本。schema 2 不能被旧版本读取，仅恢复 schema 1
 不会让旧代码支持 Linux。配置/源码搬迁后应正常重启并复核原报告，见
 [路径及搬迁](paths.md)与[运行部署](runtime_deployment.md)。
+
+## Optional macOS memory monitoring
+
+Schema 1/2 accept a default-off `memory_monitoring` section independently of platform selection. Linux Android-only remains compatible when omitted/disabled; enabled monitoring rejects during read-only validation. The collector starts after both original dependency preparations, not during `--check-config`. Configuration, selected-instance admin UI/export/diagnostics, quotas, source-identity effects and rollback: [memory monitoring](memory_monitoring.md).

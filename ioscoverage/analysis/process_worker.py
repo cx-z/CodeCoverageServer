@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
+from ioscoverage.memory.events import configure_worker, span
 from ioscoverage.analysis.orchestrator import (
     CycleAnalysisOrchestrationError,
     CycleAnalysisOrchestrator,
@@ -87,7 +88,9 @@ def main(arguments=None) -> int:
     """Writes one JSON response while retaining the inherited runtime-lock lease."""
 
     try:
-        payload = execute(parse_arguments(arguments))
+        configure_worker()
+        with span("worker_startup_and_execution"):
+            payload = execute(parse_arguments(arguments))
         exit_code = 0
     except CycleAnalysisOrchestrationError as error:
         payload = {

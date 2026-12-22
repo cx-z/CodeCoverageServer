@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from ioscoverage.memory.config import MemoryMonitoringConfiguration
 from ioscoverage.runtime import RuntimeConfigurationError, RuntimePaths
 from ioscoverage.source_paths import REPOSITORY_ROOT, repository_path
 from ioscoverage.platforms import IMPLEMENTED_PLATFORMS, validated_platforms, validate_registry_platforms
@@ -26,6 +27,8 @@ class ServerDeploymentConfiguration:
     ios_macho_compression: bool = False
     schema_version: int = 1
     enabled_platforms: frozenset = IMPLEMENTED_PLATFORMS
+
+    memory_monitoring: MemoryMonitoringConfiguration = MemoryMonitoringConfiguration()
 
     @classmethod
     def load(cls, path: Path = DEFAULT_SERVER_CONFIG_PATH) -> "ServerDeploymentConfiguration":
@@ -52,17 +55,24 @@ class ServerDeploymentConfiguration:
         compression = cls._parse_ios_macho_compression(payload)
         if compression and "ios" not in enabled:
             raise ServerDeploymentConfigurationError("ios_macho_compression requires enabled iOS")
+        try:
+            memory = (MemoryMonitoringConfiguration.parse(payload['memory_monitoring'])
+                      if 'memory_monitoring' in payload else MemoryMonitoringConfiguration().validate())
+        except ValueError as error:
+            raise ServerDeploymentConfigurationError(str(error)) from error
         return cls(
             runtime_paths=paths,
             anonymous_read=cls._parse_anonymous_read(payload),
             ios_macho_compression=compression,
             schema_version=version,
             enabled_platforms=enabled,
+            memory_monitoring=memory,
         )
 
     def validate_registry(self, registry) -> None:
         """Validate the fixed selection before credentials or database initialization."""
         try:
+            self.memory_monitoring.validate()
             enabled = validated_platforms(self.enabled_platforms)
             validate_registry_platforms(registry, enabled)
         except ValueError as error:
@@ -73,7 +83,7 @@ class ServerDeploymentConfiguration:
         """Accepts one repository-relative or external absolute runtime root."""
 
         if not isinstance(payload, Mapping) or not set(payload).issubset(
-            {"schema_version", "runtime_root", "anonymous_read", "ios_macho_compression", "enabled_platforms"}
+            {"schema_version", "runtime_root", "anonymous_read", "ios_macho_compression", "enabled_platforms", "memory_monitoring"}
         ):
             raise ServerDeploymentConfigurationError(
                 "config/server.json has unknown or missing fields"

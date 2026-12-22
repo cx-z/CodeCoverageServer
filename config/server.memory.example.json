@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "runtime_root": "/srv/example-coverage/runtime",
+  "enabled_platforms": ["android"],
+  "anonymous_read": false,
+  "memory_monitoring": {
+    "enabled": true,
+    "active_interval_ms": 1000,
+    "idle_interval_ms": 5000,
+    "host_interval_ms": 5000,
+    "warning_bytes": 2000000000,
+    "limit_bytes": 2500000000,
+    "samples_retention_hours": 72,
+    "summary_retention_days": 30,
+    "samples_quota_bytes": 2147483648,
+    "catalog_quota_bytes": 268435456
+  }
+}

@@ -9,7 +9,23 @@ __INLINE_CSS__
   </style>
 </head>
 <body>
-  <header><div class="page row"><div><h1>MR Code Coverage</h1><div class="muted">Submit an MR, copy its Cycle ID, and view the latest cumulative coverage report.</div></div><div id="identity" hidden><span id="current-user"></span> <span id="current-role" class="muted"></span> <button id="api-keys-open" class="secondary" type="button" aria-haspopup="dialog" aria-controls="api-key-dialog">API Key</button> <a id="admin-users" href="/admin/users/" hidden>Manage Users</a> <button id="logout" class="secondary" type="button">Log Out</button></div></div></header>
+  <header><div class="page row"><div><h1>MR Code Coverage</h1><div class="muted">Submit an MR, copy its Cycle ID, and view the latest cumulative coverage report.</div></div>
+    <div id="identity" hidden>
+      <div class="account-info"><span id="current-user"></span><span id="current-role"></span></div>
+      <div class="account-tools">
+        <button id="api-keys-open" class="secondary" type="button" aria-haspopup="dialog" aria-controls="api-key-dialog">API Key</button>
+        <details id="admin-tools" class="admin-tools" hidden>
+          <summary id="admin-tools-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5c0 4.5 3.1 8 7.5 10 4.4-2 7.5-5.5 7.5-10V6Z"/><path d="m9 12 2 2 4-4"/></svg><span>Admin tools</span><svg class="admin-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
+          <nav class="admin-menu" aria-label="Admin tools">
+            <p class="admin-menu-label">ADMINISTRATION</p>
+            <a id="admin-memory" href="/admin/memory/" hidden><span class="admin-item-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span><span><strong>Memory Monitoring</strong><small>Server health and analysis peaks</small></span><span class="admin-item-arrow" aria-hidden="true">→</span></a>
+            <a id="admin-users" href="/admin/users/" hidden><span class="admin-item-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m3 9v-2a6 6 0 0 0-2-4.5"/></svg></span><span><strong>Manage Users</strong><small>Accounts and access</small></span><span class="admin-item-arrow" aria-hidden="true">→</span></a>
+          </nav>
+        </details>
+        <button id="logout" class="secondary" type="button">Log Out</button>
+      </div>
+    </div>
+  </div></header>
   <main class="page">
     <p id="page-error" class="error" role="alert" hidden></p>
     <p id="copy-status" class="status-message" role="status" aria-live="polite" hidden></p>

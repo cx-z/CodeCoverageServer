@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
+from ioscoverage.memory.events import clean_environment, execution_metadata, TOKEN_ENV
 from ioscoverage.analysis.orchestrator import (
     CycleAnalysisOrchestrationError,
     CycleAnalysisOrchestrationResult,
@@ -43,9 +44,14 @@ class ProcessCycleAnalysisOrchestrator:
         runtime_lock_descriptor: Optional[int] = None,
         diagnostic_finisher: Callable[..., None] = finish_attempt,
         enabled_platforms=IMPLEMENTED_PLATFORMS,
+        memory_monitor=None,
+        memory_metadata=None,
     ):
         """Captures trusted startup configuration and an optional test command boundary."""
 
+        self.memory_monitor = memory_monitor
+        self.memory_metadata = memory_metadata
+        self._memory_unconfirmed_attempt = None
         self.runtime_root = runtime_root.resolve()
         self.project_registry_json = json.dumps(
             project_registry_document, sort_keys=True, separators=(",", ":")
@@ -81,11 +87,22 @@ class ProcessCycleAnalysisOrchestrator:
             result = self._analyze(cycle_id, attempt_id, directory, round_number)
         except CycleAnalysisOrchestrationError as error:
             if error.code != "analysis_worker_termination_failed":
+                if self.memory_monitor:
+                    self._monitor_call("finish", attempt_id, error.code)
                 self._finish_diagnostics(directory, error.stage, error.code, error.message)
             raise
+        if self.memory_monitor:
+            self._monitor_call("finish", attempt_id, "success_reused" if result.idempotent_replay else "success_recomputed")
         self._finish_diagnostics(directory, "orchestration", "analysis_leftover_workspace",
                                  "Android analysis left unpublished work")
         return result
+
+    def _monitor_call(self, method, *args, fallback=None):
+        """Keep the observer outside every business success/ownership decision."""
+        try:
+            return getattr(self.memory_monitor, method)(*args)
+        except Exception:
+            return fallback
 
     def _finish_diagnostics(self, directory: Optional[Path], stage: str, code: str, message: str) -> None:
         """Keeps an I/O error in diagnostic housekeeping out of generation state."""
@@ -108,7 +125,7 @@ class ProcessCycleAnalysisOrchestrator:
                     raise self._termination_failed_error()
                 self._active = None
             command = list(self.command_factory(cycle_id))
-            environment = dict(os.environ)
+            environment = clean_environment(dict(os.environ))
             environment[ATTEMPT_ENV] = attempt_id
             if round_number is not None:
                 environment["COVERAGE_ROUND_NUMBER"] = str(round_number)
@@ -121,6 +138,11 @@ class ProcessCycleAnalysisOrchestrator:
                     self.runtime_lock_descriptor
                 )
                 inherited_descriptors = (self.runtime_lock_descriptor,)
+            stage_fd, stage_environment = (self._monitor_call("worker_channel", attempt_id, fallback=(None, {}))
+                                           if self.memory_monitor else (None, {}))
+            environment.update(stage_environment)
+            if stage_fd is not None:
+                inherited_descriptors += (stage_fd,)
             try:
                 process = subprocess.Popen(
                     command,
@@ -144,7 +166,19 @@ class ProcessCycleAnalysisOrchestrator:
                     "analysis_worker_start_failed",
                     "background analysis process could not be started",
                 ) from error
+            finally:
+                if stage_fd is not None:
+                    os.close(stage_fd)
             self._active = process
+            if self.memory_monitor:
+                try:
+                    metadata = dict(cycle=cycle_id, **execution_metadata())
+                    metadata.setdefault('round', round_number or 1)
+                    if self.memory_metadata:
+                        metadata.update(self.memory_metadata(cycle_id))
+                    self.memory_monitor.begin(attempt_id, process.pid, metadata, stage_environment.get(TOKEN_ENV))
+                except Exception:
+                    self.memory_monitor.error = 'task_context_unavailable'
         transport_error: Optional[Exception] = None
         try:
             stdout, _stderr = process.communicate(input=self.project_registry_json)
@@ -168,6 +202,7 @@ class ProcessCycleAnalysisOrchestrator:
             with self._lock:
                 if self._active is process:
                     self._unconfirmed_attempt = directory
+                    self._memory_unconfirmed_attempt = attempt_id
             raise self._termination_failed_error() from termination_error
         if termination_error is not None:
             error = self._termination_failed_error()
@@ -247,8 +282,12 @@ class ProcessCycleAnalysisOrchestrator:
             if self._active is process:
                 self._active = None
                 directory, self._unconfirmed_attempt = self._unconfirmed_attempt, None
+                monitor_attempt, self._memory_unconfirmed_attempt = self._memory_unconfirmed_attempt, None
             else:
                 directory = None
+                monitor_attempt = None
+        if self.memory_monitor and monitor_attempt:
+            self._monitor_call("finish", monitor_attempt, "termination_failure_group_later_absent")
         self._finish_diagnostics(directory, "orchestration", "analysis_worker_termination_failed",
                                  "Android analysis worker did not stop within its grace period")
         return False

@@ -10,6 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
+from ioscoverage.memory.config import MemoryMonitoringConfiguration
+from ioscoverage.memory.controller import MemoryMonitor
 from ioscoverage.analysis.process_orchestrator import ProcessCycleAnalysisOrchestrator
 from ioscoverage.analysis.scheduler import AnalysisScheduler
 from ioscoverage.integrations.gitlab_mr import GitLabMRClient
@@ -76,9 +78,11 @@ def create_server(
     ios_macho_compression: bool = False,
     enabled_platforms=IMPLEMENTED_PLATFORMS,
     strict_platform_dependencies: bool = False,
+    memory_monitoring: MemoryMonitoringConfiguration = MemoryMonitoringConfiguration(),
 ) -> ProbeHTTPServer:
     """Creates a server whose mutable paths and projects are startup-fixed."""
 
+    memory_monitoring.validate()
     enabled_platforms = validated_platforms(enabled_platforms)
     validate_registry_platforms(project_registry, enabled_platforms)
     if ios_macho_compression and "ios" not in enabled_platforms:
@@ -107,6 +111,12 @@ def create_server(
     if runtime_process_lock is not None and runtime_process_lock.is_acquired:
         recover_stopped_attempts(runtime_paths.analysis_dir)
         diagnostics = AnalysisDiagnosticRetention(runtime_paths.analysis_dir,mutation_guard=coverage_store.maintenance_guard)
+    instance_id = str(uuid.uuid4())
+    memory_monitor = MemoryMonitor(runtime_paths, instance_id, memory_monitoring)
+    def memory_metadata(cycle_id):
+        cycle = coverage_store.get_cycle(cycle_id)
+        definition = project_registry.require(cycle['project'])
+        return dict(project=definition.project, platform=definition.platform, engine=definition.coverage_engine)
     cancel_active_analysis = None
     active_analysis_check = None
     if start_analysis_scheduler and analysis_orchestrator_factory is None:
@@ -115,6 +125,8 @@ def create_server(
             project_registry.to_document(),
             (developer_dir or DEFAULT_DEVELOPER_DIR) if "ios" in enabled_platforms else None,
             enabled_platforms=enabled_platforms,
+            memory_monitor=memory_monitor if memory_monitoring.enabled else None,
+            memory_metadata=memory_metadata,
             diagnostic_finisher=diagnostics.finish_attempt if diagnostics is not None else finish_attempt,
             runtime_lock_descriptor=(
                 runtime_process_lock.lease_descriptor
@@ -172,13 +184,18 @@ def create_server(
         repository_sync_service.finalizer = MRFinalizer(coverage_store,gitlab_mr_client,scheduler,
             runtime_process_lock,repository_sync_service._synchronizer,
             projection_slots=merge_request_coverage_resolver._projection_slots)
+    for owner in (cleanup_manager, merge_request_coverage_resolver,
+                  getattr(repository_sync_service, 'finalizer', None), compression):
+        if owner is not None:
+            owner.memory_monitor = memory_monitor if memory_monitoring.enabled else None
     config = ProbeConfig(
         token=token,
         data_dir=runtime_paths.data_dir,
         max_file_bytes=max_file_bytes,
         max_run_bytes=max_run_bytes,
         max_build_artifact_bytes=max_build_artifact_bytes,
-        instance_id=str(uuid.uuid4()),
+        instance_id=instance_id,
+        memory_monitor=memory_monitor,
         logger=logger or logging.getLogger("ios_coverage_server.null"),
         coverage_store=coverage_store,
         analysis_state_store=analysis_state_store,
@@ -273,6 +290,7 @@ def main() -> None:
                 ios_macho_compression=deployment.ios_macho_compression,
                 enabled_platforms=deployment.enabled_platforms,
                 strict_platform_dependencies=deployment.schema_version == 2,
+                memory_monitoring=deployment.memory_monitoring,
                 enable_mr_finalization=not arguments.disable_mr_finalization,
                 termination_requested=lambda: termination.requested,
             )

@@ -55,3 +55,5 @@ The process worker starts with the current server source root as its own cwd.
 A service launched from another directory still imports the matching worker;
 this does not require installing the package or setting PYTHONPATH, and does
 not change the main process cwd, registry snapshot or lock inheritance.
+
+Optional memory observation starts only after actual worker creation and records the claimed generation, round and existing attempt. The stage channel does not replace registry/platform/lease revalidation or process-group absence proof. Monitoring failure cannot publish scheduler idle or release ownership. See [memory](../modules/memory.md).

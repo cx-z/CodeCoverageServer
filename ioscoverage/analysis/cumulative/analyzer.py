@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Restricted cumulative source-region coverage across immutable iOS Builds."""
 
+from ioscoverage.memory.events import observed
+
 import hashlib
 import json
 import os
@@ -100,6 +102,7 @@ class CycleCoverageAnalyzer:
         self.analysis_root = configuration.analysis_root.parent / "cycle-coverage"
         self.input_validator = SingleBuildDiffAnalyzer(configuration)
 
+    @observed("ios_cumulative")
     def analyze(
         self,
         cycle_id: str,
@@ -257,6 +260,7 @@ class CycleCoverageAnalyzer:
             )
             raise wrapped from error
 
+    @observed("ios_input_decode_normalize")
     def _load_build_inputs(
         self, cycle_id: str, build_inputs: Mapping[str, str], runner: object
     ) -> List[BuildAnalysisInput]:
@@ -384,6 +388,7 @@ class CycleCoverageAnalyzer:
         files = parse_unified_zero_patch(patch, statuses)
         return files, self._json_sha256(normalized_diff_document(files))
 
+    @observed("ios_inheritance")
     def _accumulate(
         self,
         runner: object,

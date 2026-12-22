@@ -1,5 +1,7 @@
 """Startup, periodic, and manual scheduling for coordinated runtime cleanup."""
 
+from ioscoverage.memory.events import observed
+
 import copy
 import logging
 import threading
@@ -147,6 +149,7 @@ class RuntimeCleanupManager:
             if trigger == "periodic":
                 deadline = time.monotonic() + self.interval_seconds
 
+    @observed("runtime_cleanup")
     def _execute(self, trigger: str) -> Dict[str, object]:
         """Delegates the complete safety barrier and deletion to the cleaner."""
 

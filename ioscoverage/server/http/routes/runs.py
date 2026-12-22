@@ -1,5 +1,7 @@
 """RunRoutesMixin for the stable HTTP boundary."""
 
+from ioscoverage.memory.events import observed
+
 import cgi
 import hashlib
 import html
@@ -34,6 +36,7 @@ from ioscoverage.web.pages.report import render_coverage_report_page
 
 
 class RunRoutesMixin:
+    @observed("run_upload")
     def _handle_run_upload(self) -> None:
         """Durably accepts a bounded raw/indexed Run and binds indexed receipt to provenance."""
 

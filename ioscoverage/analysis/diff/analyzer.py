@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Audited changed-line coverage analysis for one immutable iOS Build result."""
 
+from ioscoverage.memory.events import observed
+
 import hashlib
 import json
 import os
@@ -84,6 +86,7 @@ class SingleBuildDiffAnalyzer:
             configuration.analysis_root.parent
         )
 
+    @observed("ios_current_diff")
     def analyze(
         self, cycle_id: str, build_id: str, input_set_sha256: str
     ) -> DiffAnalysisResult:

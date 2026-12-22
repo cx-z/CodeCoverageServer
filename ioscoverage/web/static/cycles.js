@@ -85,12 +85,20 @@
       document.getElementById('current-user').textContent = user.username;
       document.getElementById('current-role').textContent = user.role;
       document.getElementById('admin-users').hidden = user.role !== 'admin';
+      document.getElementById('admin-memory').hidden = user.role !== 'admin';
+      const tools = document.getElementById('admin-tools');
+      tools.hidden = user.role !== 'admin';
+      if (tools.hidden) tools.open = false;
       document.getElementById('identity').hidden = false;
       document.getElementById('content').hidden = false;
     }
 
     function redirectToLogin() {
       loadedCycles = []; createdCycle = null;
+      document.getElementById('admin-memory').hidden = true;
+      document.getElementById('admin-users').hidden = true;
+      document.getElementById('admin-tools').open = false;
+      document.getElementById('admin-tools').hidden = true;
       document.getElementById('identity').hidden = true;
       document.getElementById('content').hidden = true;
       document.getElementById('cycle-rows').replaceChildren();
@@ -124,6 +132,16 @@
       } catch (error) { if (error.status === 401) redirectToLogin(); else status.textContent = error.message; }
     }
 
+    // Native details provides keyboard disclosure; outside clicks and Escape dismiss it.
+    const adminTools = document.getElementById('admin-tools');
+    document.addEventListener('click', event => { if (!adminTools.contains(event.target)) adminTools.open = false; });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && adminTools.open) {
+        adminTools.open = false;
+        document.getElementById('admin-tools-toggle').focus();
+        event.preventDefault();
+      }
+    });
     document.getElementById('logout').addEventListener('click', async () => { try { await api('/api/v1/auth/logout', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}); redirectToLogin(); } catch (error) { showRequestError(error); } });
     document.getElementById('refresh').addEventListener('click', () => loadCycles().catch(showRequestError));
     document.getElementById('project-filter').addEventListener('change', event => renderCycles(event.target.value ? loadedCycles.filter(c => c.project === event.target.value) : loadedCycles));

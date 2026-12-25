@@ -80,10 +80,23 @@
         projection:{strict_match:true, summary:build.summary, files:build.files}};
     }
     function refresh() {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
       // Recovery callers await the same refresh instead of dropping their file request.
       if (refreshing) return refreshing;
-      refreshing = refreshReport().finally(() => { refreshing = null; });
+      refreshing = refreshReport().finally(() => {
+        refreshing = null;
+        scheduleRefresh();
+      });
       return refreshing;
+    }
+    function scheduleRefresh() {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      // The in-flight round owns scheduling and reads the latest state on completion.
+      if (refreshing) return;
+      const delay = report?.lifecycle === 'archived' ? 60000 : document.hidden ? 30000 : 5000;
+      refreshTimer = setTimeout(refresh, delay);
     }
     async function refreshReport() {
       try {
@@ -122,9 +135,6 @@
         document.getElementById('content').hidden = !report || error.code !== 'reader_maintenance_busy';
         const panel = document.getElementById('page-error'); panel.textContent = error.message; panel.hidden = false;
         return null;
-      } finally {
-        clearTimeout(refreshTimer);
-        refreshTimer = report?.lifecycle === 'archived' ? setTimeout(refresh, 60000) : setTimeout(refresh, 5000);
       }
     }
     async function refreshAdminState() {
@@ -318,4 +328,11 @@
     }
     document.getElementById('only-uncovered').addEventListener('change', () => { renderFiles(); renderDetail(); });
     document.getElementById('retry-analysis').addEventListener('click', async () => { try { await api(`/api/v1/cycles/${cycleId}/analysis/retry`, {method:'POST'}); await refreshAdminState(); } catch (error) { const panel = document.getElementById('page-error'); panel.textContent = error.message; panel.hidden = false; } });
-    api('/api/v1/auth/session').then(payload => { administrator = payload.user.role === 'admin'; document.getElementById('retry-analysis').hidden = !administrator; }).catch(() => {}).finally(refresh);
+    api('/api/v1/auth/session').then(payload => { administrator = payload.user.role === 'admin'; document.getElementById('retry-analysis').hidden = !administrator; }).catch(() => {}).finally(() => {
+      // Visibility must not bypass Session initialization or create an early timer.
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) scheduleRefresh();
+        else refresh();
+      });
+      return refresh();
+    });

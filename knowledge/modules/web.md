@@ -55,13 +55,27 @@ details and end their loading state before hiding the view.
 
 The Cycle detail shell and its dynamic labels, analysis states, fallback/no-report notices and annotation feedback use English. The document declares `lang="en"`; timestamps use `en-US` formatting in the browser’s local time zone. Source text and repository paths retain their original contents.
 
-The Cycle report starts its first refresh immediately and schedules the next
-automatic refresh five seconds after the entire round completes, including the
-administrator's sequential `/analysis` read. Shared in-flight refresh ownership
-prevents overlapping polls; interaction/expiry refreshes remain immediate.
-Archived views retain the 60-second reopening interval. Errors use the last known
-lifecycle (five seconds before any successful view); a newly observed active
-round restores five seconds. Other pages and the extension keep their own timers.
+The Cycle report preserves Session-first startup: only after the Session read
+settles (success or failure) does it enable visibility handling and immediately
+start its first refresh. Visibility changes during initialization cannot start
+report reads or automatic timers. Recursive `setTimeout`
+schedules the next automatic refresh after the entire round completes, including
+the administrator's sequential `/analysis` read: active views wait 5 seconds when
+visible and 30 seconds when hidden (`document.hidden`, Page Visibility API);
+archived views wait 60 seconds in either state. Actual request spacing includes
+the round's duration, and browser background throttling may extend the wait.
+There is no fixed cadence or catch-up polling.
+
+Hiding the tab replaces any pending timer using the current lifecycle. Returning
+to the tab refreshes immediately, including an archive reopening check. Visibility,
+interaction and expired-detail recovery refreshes join the same in-flight promise
+without starting concurrent rounds or cancelling requests. Starting a round clears
+the pending timer; visibility changes during report or admin reads leave scheduling
+to that round's completion, which uses the latest visibility and lifecycle. At
+most one automatic timer remains. Errors use the last known lifecycle and current
+visibility (5/30 seconds before any successful view); observing a newly active
+round restores the 5/30-second rules. Annotation and manual operations retain
+their immediate reads. Other pages and the extension keep their own timers.
 
 Analysis labels prefer the server's additive `display_status`: Waiting for Build and Waiting for Test Data use the waiting color and retain available coverage/source details. Both ordinary Cycle polling and the administrator's analysis refresh use this field. Raw failed attempts keep diagnostic errors without presenting expected input waits as execution failures; genuine failures still display Failed.
 

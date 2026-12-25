@@ -18,7 +18,7 @@ function detail(s, text = 'latest documentation') {
   return {cycle_id:'cycle', presentation_id:s.presentation_id, page_version:s.page_version,
     file:s.projection.files[0], lines:[{new_line_number:3, state:'not_measurable', coverage_source:'none', source_text:text}]};
 }
-function page({admin = false, script = source} = {}) {
+function page({admin = false, hidden = false, deferSession = false, script = source} = {}) {
   const elements = new Map(), calls = [], pending = [], timers = [];
   const scheduled = new Map();
   let now = 0, timerId = 0;
@@ -29,7 +29,9 @@ function page({admin = false, script = source} = {}) {
       addEventListener(name, handler) { this.handlers[name] = handler; }};
   }
   const heading = element();
-  const document = {createElement:element, title:'iOS Coverage Report',
+  const document = {createElement:element, title:'iOS Coverage Report', hidden,
+    visibilityState:hidden ? 'hidden' : 'visible', handlers:{},
+    addEventListener(name, handler) { this.handlers[name] = handler; },
     querySelector(selector) { return selector === 'h1' ? heading : null; }, getElementById(id) {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
@@ -37,7 +39,7 @@ function page({admin = false, script = source} = {}) {
   const context = vm.createContext({document, URLSearchParams,
     fetch(path, options) {
       calls.push(path);
-      if (path === '/api/v1/auth/session') return admin
+      if (path === '/api/v1/auth/session' && !deferSession) return admin
         ? Promise.resolve({ok:true, json:async()=>({user:{role:'admin'}})})
         : Promise.reject(new Error('anonymous'));
       return new Promise((resolve, reject) => pending.push({path, options, resolve, reject, started:now}));
@@ -57,9 +59,79 @@ function page({admin = false, script = source} = {}) {
     pending.splice(index, 1)[0].resolve({ok:status === 200, status, json:async()=>payload});
     await tick();
   }
+  function setHidden(value) {
+    document.hidden = value;
+    document.visibilityState = value ? 'hidden' : 'visible';
+    document.handlers.visibilitychange?.();
+  }
   return {context, calls, pending, timers, reply, tick, advance, scheduled, heading, document, el:id=>document.getElementById(id),
+    setHidden, nextDelay:()=>scheduled.values().next().value?.due - now,
     run:script=>vm.runInContext(script, context)};
 }
+
+function assertPolling(p, delay) {
+  assert.equal(p.scheduled.size, 1);
+  assert.equal(p.nextDelay(), delay);
+}
+
+test('visibility cannot start reads or timers before a delayed Session settles', async () => {
+  for (const session of ['admin', 'user', 'unauthorized', 'network-error']) {
+    for (const hidden of [false, true]) {
+      const p = page({hidden:!hidden, deferSession:true}); await p.tick();
+      for (const next of [true, false, true, false, hidden]) {
+        p.setHidden(next);
+        assert.equal(p.scheduled.size, 0);
+        assert.equal(p.pending.length, 1);
+        assert.equal(p.pending[0].path, '/api/v1/auth/session');
+      }
+      await p.advance(90000);
+      assert.equal(p.scheduled.size, 0);
+      assert.deepEqual(p.calls, ['/api/v1/auth/session']);
+      if (session === 'network-error') {
+        p.pending.shift().reject(new TypeError('Failed to fetch')); await p.tick();
+      } else if (session === 'unauthorized') await p.reply({error:'unauthorized'}, 401);
+      else await p.reply({user:{role:session}});
+      assert.equal(p.pending.length, 1);
+      assert.match(p.pending[0].path, /\/mr-presentation$/);
+      assert.equal(p.scheduled.size, 0);
+      await p.reply(snapshot());
+      if (session === 'admin') {
+        assert.equal(p.pending.length, 1);
+        assert.match(p.pending[0].path, /\/analysis$/);
+        await p.reply({status:'succeeded'});
+      }
+      assert.equal(p.pending.length, 0);
+      assert.equal(p.calls.filter(path=>path.endsWith('/mr-presentation')).length, 1);
+      assertPolling(p, hidden ? 30000 : 5000);
+      // The listener becomes active after initialization, including failed Sessions.
+      if (!hidden) p.setHidden(true);
+      p.setHidden(false);
+      assert.equal(p.pending.length, 1);
+      await p.reply(snapshot());
+      if (session === 'admin') await p.reply({status:'succeeded'});
+      assertPolling(p, 5000);
+    }
+  }
+});
+
+test('returning during delayed admin initialization starts one archive round and keeps retry hidden', async () => {
+  const p = page({hidden:true, deferSession:true}); await p.tick();
+  p.setHidden(false);
+  assert.deepEqual(p.calls, ['/api/v1/auth/session']);
+  await p.reply({user:{role:'admin'}});
+  assert.equal(p.pending.length, 1);
+  await p.reply(archive()); await p.tick();
+  assert.equal(p.el('retry-analysis').hidden, true);
+  assert.equal(p.pending.length, 0);
+  assert.equal(p.calls.filter(path=>path.endsWith('/mr-presentation')).length, 1);
+  assert.equal(p.calls.filter(path=>path.endsWith('/analysis')).length, 0);
+  assertPolling(p, 60000);
+  p.setHidden(true); p.setHidden(false);
+  assert.equal(p.pending.length, 1);
+  await p.reply(archive());
+  assert.equal(p.el('retry-analysis').hidden, true);
+  assertPolling(p, 60000);
+});
 
 test('automatic polling waits five seconds after the entire round, including admin state', async () => {
   for (const admin of [false, true]) {
@@ -111,10 +183,149 @@ test('archive and reopening switch between sixty and five seconds, including rea
   assert.equal(p.timers.at(-1), 5000);
 });
 
-test('the same two-second response latency produces fewer automatic rounds', async () => {
-  async function count(script) {
-    const p = page({script}); await p.tick();
-    for (let second = 0; second < 30; second++) {
+test('hiding replaces the visible timer and returning immediately refreshes', async () => {
+  const p = page(); await p.tick(); await p.reply(snapshot());
+  await p.advance(4000);
+  p.setHidden(true);
+  assertPolling(p, 30000);
+  await p.advance(29999); assert.equal(p.pending.length, 0);
+  await p.advance(1); assert.equal(p.pending.length, 1);
+  await p.reply(snapshot()); assertPolling(p, 30000);
+  await p.advance(1000);
+  p.setHidden(false);
+  assert.equal(p.pending.length, 1);
+  assert.equal(p.scheduled.size, 0);
+  await p.reply(snapshot()); assertPolling(p, 5000);
+  await p.advance(4999); assert.equal(p.pending.length, 0);
+  await p.advance(1); assert.equal(p.pending.length, 1);
+});
+
+test('an initially hidden page loads immediately and waits thirty seconds after completion', async () => {
+  const p = page({hidden:true}); await p.tick();
+  assert.equal(p.pending.length, 1);
+  await p.advance(45000);
+  assert.equal(p.pending.length, 1);
+  assert.equal(p.scheduled.size, 0);
+  await p.reply(snapshot()); assertPolling(p, 30000);
+});
+
+function archive() {
+  return {...snapshot(), lifecycle:'archived', round_number:1, archives:[],
+    archived_at:'2026-01-01T00:00:00Z', notice:'Final MR coverage'};
+}
+
+test('archives keep sixty seconds in either visibility and immediately check on return', async () => {
+  for (const hidden of [false, true]) {
+    const p = page({admin:true, hidden}); await p.tick(); await p.reply(archive());
+    assert.equal(p.pending.length, 0); // Archives do not read admin analysis.
+    assertPolling(p, 60000);
+    p.setHidden(true); assertPolling(p, 60000);
+    await p.advance(59999); assert.equal(p.pending.length, 0);
+    p.setHidden(false);
+    assert.equal(p.pending.length, 1);
+    assert.equal(p.scheduled.size, 0);
+    await p.reply(archive()); assertPolling(p, 60000);
+    await p.advance(59999); assert.equal(p.pending.length, 0);
+    await p.advance(1); assert.equal(p.pending.length, 1);
+  }
+});
+
+test('a reopened archive uses visibility at completion for the new active round', async () => {
+  for (const hidden of [false, true]) {
+    const p = page(); await p.tick(); await p.reply(archive());
+    p.setHidden(true); p.setHidden(false);
+    assert.equal(p.pending.length, 1);
+    if (hidden) p.setHidden(true);
+    await p.reply({...snapshot(), lifecycle:'active', round_number:2});
+    assertPolling(p, hidden ? 30000 : 5000);
+  }
+});
+
+test('rapid visibility changes join slow report reads and leave one latest-state timer', async () => {
+  for (const hidden of [false, true]) {
+    const p = page(); await p.tick();
+    const shared = p.run('refresh()');
+    for (let i = 0; i < 5; i++) { p.setHidden(true); p.setHidden(false); }
+    p.setHidden(hidden);
+    assert.equal(p.run('refresh()'), shared);
+    await p.advance(90000);
+    assert.equal(p.pending.length, 1);
+    assert.equal(p.scheduled.size, 0);
+    assert.equal(p.calls.filter(path=>path.endsWith('/mr-presentation')).length, 1);
+    await p.reply(snapshot()); await shared;
+    assertPolling(p, hidden ? 30000 : 5000);
+    // An immediate interaction removes the pending timer even if the read is slow.
+    const manual = p.run('refresh()');
+    assert.equal(p.scheduled.size, 0);
+    await p.advance(90000);
+    assert.equal(p.pending.length, 1);
+    await p.reply(snapshot()); await manual;
+    assertPolling(p, hidden ? 30000 : 5000);
+  }
+});
+
+test('visibility changes during sequential admin state reads wait for the full round', async () => {
+  for (const hidden of [false, true]) {
+    const p = page({admin:true}); await p.tick(); await p.reply(snapshot());
+    assert.match(p.pending[0].path, /\/analysis$/);
+    const shared = p.run('refresh()');
+    p.setHidden(true); p.setHidden(false); p.setHidden(true); p.setHidden(hidden);
+    await p.advance(90000);
+    assert.equal(p.pending.length, 1);
+    assert.equal(p.scheduled.size, 0);
+    assert.equal(p.run('refresh()'), shared);
+    await p.reply({status:'succeeded'}); await shared;
+    assertPolling(p, hidden ? 30000 : 5000);
+    assert.equal(p.calls.filter(path=>path.endsWith('/analysis')).length, 1);
+    assert.equal(p.calls.filter(path=>path.endsWith('/mr-presentation')).length, 1);
+  }
+});
+
+test('initial and later read failures use current visibility and last known lifecycle', async () => {
+  for (const hidden of [false, true]) {
+    for (const [error, status] of [['reader_maintenance_busy', 503], ['unauthorized', 401]]) {
+      const p = page({hidden:!hidden}); await p.tick(); p.setHidden(hidden);
+      await p.reply({error}, status);
+      assertPolling(p, hidden ? 30000 : 5000);
+      for (const state of [snapshot(), archive()]) {
+        const success = p.run('refresh()'); await p.reply(state); await success;
+        const failed = p.run('refresh()');
+        p.setHidden(!hidden); p.setHidden(hidden);
+        await p.reply({error}, status); await failed;
+        assertPolling(p, state.lifecycle === 'archived' ? 60000 : hidden ? 30000 : 5000);
+      }
+    }
+  }
+});
+
+test('admin state failure still schedules once using completion visibility', async () => {
+  const p = page({admin:true}); await p.tick(); await p.reply(snapshot());
+  p.setHidden(true);
+  await p.reply({error:'reader_maintenance_busy'}, 503);
+  assertPolling(p, 30000);
+});
+
+test('manual admin retry remains immediate on a hidden tab without adding a timer', async () => {
+  const p = page({admin:true, hidden:true}); await p.tick(); await p.reply(snapshot());
+  await p.reply({status:'succeeded'}); assertPolling(p, 30000);
+  const retry = p.el('retry-analysis').handlers.click();
+  assert.equal(p.pending.length, 1);
+  assert.match(p.pending[0].path, /\/analysis\/retry$/);
+  assert.equal(p.pending[0].options.method, 'POST');
+  await p.reply({status:'queued'});
+  assert.match(p.pending[0].path, /\/analysis$/);
+  await p.reply({status:'queued'}); await retry;
+  assertPolling(p, 30000);
+  assert.equal(p.pending.length, 0);
+  await p.advance(30000);
+  assert.equal(p.pending.length, 1);
+  assert.match(p.pending[0].path, /\/mr-presentation$/);
+});
+
+test('the same two-second response latency produces fewer hidden automatic rounds', async () => {
+  async function count(hidden) {
+    const p = page({hidden}); await p.tick();
+    for (let second = 0; second < 90; second++) {
       await p.advance(1000);
       if (p.pending.length && p.pending[0].started + 2000 <= (second + 1) * 1000) {
         await p.reply(snapshot());
@@ -122,10 +333,10 @@ test('the same two-second response latency produces fewer automatic rounds', asy
     }
     return p.calls.filter(path=>path.endsWith('/mr-presentation')).length;
   }
-  const previous = await count(source.replace('setTimeout(refresh, 5000)', 'setTimeout(refresh, 2000)'));
-  const current = await count(source);
-  assert.equal(previous, 8);
-  assert.equal(current, 5);
+  const visible = await count(false), hidden = await count(true);
+  assert.equal(visible, 13);
+  assert.equal(hidden, 3);
+  assert.ok(hidden < visible);
 });
 
 test('latest MR counts and source are separate from formal build percentage', async () => {
@@ -320,17 +531,22 @@ test('file clicks cannot overwrite a newer selection', async () => {
   assert.equal(p.el('detail').children[0].children[3].textContent, 'second');
 });
 
-test('expired detail refreshes presentation instead of using old report rows', async () => {
-  const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);
-  const loading = p.run("loadFile('" + 'f'.repeat(64) + "')");
-  await p.reply({error:'presentation_expired'}, 409);
-  assert.equal(p.pending[0].path, '/api/v1/cycles/cycle/mr-presentation');
-  const next = snapshot('b'.repeat(64), '124');
-  await p.reply(next);
-  assert.match(p.pending[0].path, /page_version=124&presentation_id=b{64}/);
-  await p.reply(detail(next)); await loading;
-  assert.equal(p.el('detail').children[0].children[3].textContent, 'latest documentation');
-});
+for (const hidden of [false, true]) {
+  test(`expired detail immediately refreshes with one timer (hidden=${hidden})`, async () => {
+    const p = page({hidden}); await p.tick(); const s = snapshot(); await p.reply(s);
+    const loading = p.run("loadFile('" + 'f'.repeat(64) + "')");
+    await p.reply({error:'presentation_expired'}, 409);
+    assert.equal(p.scheduled.size, 0);
+    assert.equal(p.pending.length, 1);
+    assert.equal(p.pending[0].path, '/api/v1/cycles/cycle/mr-presentation');
+    const next = snapshot('b'.repeat(64), '124');
+    await p.reply(next);
+    assert.match(p.pending[0].path, /page_version=124&presentation_id=b{64}/);
+    await p.reply(detail(next)); await loading;
+    assertPolling(p, hidden ? 30000 : 5000);
+    assert.equal(p.el('detail').children[0].children[3].textContent, 'latest documentation');
+  });
+}
 
 test('unverified latest MR falls back to separately labeled formal report', async () => {
   const p = page(); await p.tick(); await p.reply(snapshot());
@@ -630,52 +846,59 @@ for (const recovery of ['busy', 'unchanged']) {
   });
 }
 
-test('current MR marks and revokes a row without leaving the uncovered filter', async () => {
-  const p = page(); await p.tick();
-  const initial = snapshot();
-  initial.can_manage_mr_line_marks = true;
-  const file = initial.projection.files[0];
-  Object.assign(file, {uncovered:1, marked_unreachable:0});
-  Object.assign(initial.projection.summary, {covered:6, uncovered:2, marked_unreachable:0, partially_covered:1,
-    changed_line_coverage_percent:75});
-  await p.reply(initial);
-  const loading = p.run(`loadFile('${file.file_id}')`);
-  const row = {new_line_number:3, state:'uncovered', source_text:'run()', can_mark_unreachable:true};
-  await p.reply({...detail(initial), lines:[row]}); await loading;
-  p.el('only-uncovered').checked = true;
-  p.el('only-uncovered').handlers.change();
-  let button = p.el('detail').children[0].children[4];
-  assert.equal(button.textContent, 'Mark Unreachable');
-  const mark = button.handlers.click();
-  assert.equal(p.pending[0].path, '/api/v1/cycles/cycle/mr-line-marks');
-  assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'mark', page_version:'123',
-    presentation_id:initial.presentation_id, file_id:file.file_id, line:3});
-  await p.reply({annotation_id:'mark-id', marked:true});
-  const marked = structuredClone(initial); marked.presentation_id = 'b'.repeat(64);
-  marked.projection.summary.marked_unreachable = marked.projection.files[0].marked_unreachable = 1;
-  await p.reply(marked);
-  await p.reply({...detail(marked), lines:[{...row, can_mark_unreachable:false, marked_unreachable:'mark-id'}]});
-  await mark;
-  assert.equal(p.el('percent').textContent, '75.00%');
-  assert.equal(p.el('uncovered').textContent, 2);
-  assert.equal(p.el('partial-summary').hidden, false);
-  assert.equal(p.el('partial-summary').textContent, 'Partially Covered: 1');
-  assert.equal(p.el('marked-summary').textContent, 'Marked Unreachable: 1');
-  assert.match(p.el('file-list').children[0].children[1].textContent, /including 1 Marked Unreachable/);
-  assert.equal(p.el('detail').children[0].children[1].textContent, 'Marked Unreachable');
-  button = p.el('detail').children[0].children[4];
-  assert.equal(button.textContent, 'Revoke Annotation');
-  const revoke = button.handlers.click();
-  assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'revoke', page_version:'123',
-    presentation_id:marked.presentation_id, file_id:file.file_id, line:3, annotation_id:'mark-id'});
-  await p.reply({annotation_id:'mark-id', marked:false});
-  initial.presentation_id = 'c'.repeat(64);
-  await p.reply(initial);
-  await p.reply({...detail(initial), lines:[row]});
-  await revoke;
-  assert.equal(p.el('marked-summary').textContent, 'Marked Unreachable: 0');
-  assert.equal(p.el('detail').children[0].children[4].textContent, 'Mark Unreachable');
-});
+for (const hidden of [false, true]) {
+  test(`MR marks and revokes immediately with one timer (hidden=${hidden})`, async () => {
+    const p = page({hidden}); await p.tick();
+    const initial = snapshot();
+    initial.can_manage_mr_line_marks = true;
+    const file = initial.projection.files[0];
+    Object.assign(file, {uncovered:1, marked_unreachable:0});
+    Object.assign(initial.projection.summary, {covered:6, uncovered:2, marked_unreachable:0, partially_covered:1,
+      changed_line_coverage_percent:75});
+    await p.reply(initial);
+    const loading = p.run(`loadFile('${file.file_id}')`);
+    const row = {new_line_number:3, state:'uncovered', source_text:'run()', can_mark_unreachable:true};
+    await p.reply({...detail(initial), lines:[row]}); await loading;
+    p.el('only-uncovered').checked = true;
+    p.el('only-uncovered').handlers.change();
+    let button = p.el('detail').children[0].children[4];
+    assert.equal(button.textContent, 'Mark Unreachable');
+    const mark = button.handlers.click();
+    assert.equal(p.pending[0].path, '/api/v1/cycles/cycle/mr-line-marks');
+    assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'mark', page_version:'123',
+      presentation_id:initial.presentation_id, file_id:file.file_id, line:3});
+    await p.reply({annotation_id:'mark-id', marked:true});
+    assert.equal(p.scheduled.size, 0);
+    assert.equal(p.pending.length, 1);
+    assert.match(p.pending[0].path, /\/mr-presentation$/);
+    const marked = structuredClone(initial); marked.presentation_id = 'b'.repeat(64);
+    marked.projection.summary.marked_unreachable = marked.projection.files[0].marked_unreachable = 1;
+    await p.reply(marked);
+    await p.reply({...detail(marked), lines:[{...row, can_mark_unreachable:false, marked_unreachable:'mark-id'}]});
+    await mark;
+    assertPolling(p, hidden ? 30000 : 5000);
+    assert.equal(p.el('percent').textContent, '75.00%');
+    assert.equal(p.el('uncovered').textContent, 2);
+    assert.equal(p.el('partial-summary').hidden, false);
+    assert.equal(p.el('partial-summary').textContent, 'Partially Covered: 1');
+    assert.equal(p.el('marked-summary').textContent, 'Marked Unreachable: 1');
+    assert.match(p.el('file-list').children[0].children[1].textContent, /including 1 Marked Unreachable/);
+    assert.equal(p.el('detail').children[0].children[1].textContent, 'Marked Unreachable');
+    button = p.el('detail').children[0].children[4];
+    assert.equal(button.textContent, 'Revoke Annotation');
+    const revoke = button.handlers.click();
+    assert.deepEqual(JSON.parse(p.pending[0].options.body), {action:'revoke', page_version:'123',
+      presentation_id:marked.presentation_id, file_id:file.file_id, line:3, annotation_id:'mark-id'});
+    await p.reply({annotation_id:'mark-id', marked:false});
+    initial.presentation_id = 'c'.repeat(64);
+    await p.reply(initial);
+    await p.reply({...detail(initial), lines:[row]});
+    await revoke;
+    assertPolling(p, hidden ? 30000 : 5000);
+    assert.equal(p.el('marked-summary').textContent, 'Marked Unreachable: 0');
+    assert.equal(p.el('detail').children[0].children[4].textContent, 'Mark Unreachable');
+  });
+}
 
 test('a completed mark reloads the newer file selection against the refreshed presentation', async () => {
   const p = page(); await p.tick();

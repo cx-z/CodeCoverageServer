@@ -598,6 +598,7 @@ class MRRoundRetirement:
 
     def _apply(self,plan,progress):
         """Prepare before discovery invalidation, then journal every quarantine transition."""
+        from ioscoverage.lifecycle.mr_retirement_claims import RetirementClaims
         with self._database() as db:
             owner=dict(db.execute('SELECT * FROM cycle_rounds WHERE task_id=?',(plan['task_id'],)).fetchone())
             receipt_inventory=CycleRoundMixin.input_inventory(db,plan['cycle_id'],plan['round_number'])
@@ -611,7 +612,6 @@ class MRRoundRetirement:
         verified_keepers=plan['keepers']
         peer_deletions=[]
         if self.automatic:
-            from ioscoverage.lifecycle.mr_retirement_claims import RetirementClaims
             claims=RetirementClaims(self,plan['task_id'])
             verified_keepers=[]
             for keeper in plan['keepers']:
@@ -663,6 +663,9 @@ class MRRoundRetirement:
         with self._database() as db:
             if db.execute("SELECT 1 FROM cycle_analysis_states WHERE status='running' OR (cycle_id=? AND status='queued') LIMIT 1",(plan['task_id'],)).fetchone():
                 raise ValueError('analysis obligations appeared')
+        # Both online and reviewed offline deletion can release shared consumers.
+        # Requeue shared owners durably before either path isolates any candidate.
+        RetirementClaims.invalidate_shared_verifications(self,plan,progress)
         aliases={c['path']:c['path'] for c in plan['candidates']}
         aliases.update({value['quarantine']:key for key,value in progress.items()
             if isinstance(value,dict) and value.get('quarantine')})

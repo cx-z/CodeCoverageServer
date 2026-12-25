@@ -57,6 +57,137 @@ class AutomaticRetirementTests(unittest.TestCase):
         self.assertEqual(self.store.get_round(self.cycle)['lifecycle'],'archived')
         retire.assert_called_once_with(self.cycle,1,cancellation_event=service._cancellation)
 
+    def test_complete_round_skips_maintenance_across_sweeps_and_worker_restart(self):
+        """A durable result costs only scoped control reads, never another file scan."""
+        self.archive()
+        self.retire()
+        with self.store._database() as db:
+            before=tuple(db.execute('SELECT * FROM retirement_records').fetchone())
+        with patch.object(self.store,'retirement_status',wraps=self.store.retirement_status) as status, \
+             patch.object(self.finalizer,'retire') as retire, \
+             patch.object(MRRoundRetirement,'plan') as plan, \
+             patch.object(MRRoundRetirement,'_verify_remaining') as verify, \
+             patch.object(MRArchiveStore,'load') as load, \
+             patch.object(self.store.reader_gate,'drain') as drain, \
+             patch.object(self.scheduler,'pause_and_wait_idle') as pause:
+            for _ in range(3):
+                service=self.service()
+                service._synchronize_cycle(self.cycle,())
+            self.assertEqual(status.call_count,3)
+            for work in (retire,plan,verify,load,drain,pause):
+                work.assert_not_called()
+        with self.store._database() as db:
+            self.assertEqual(tuple(db.execute('SELECT * FROM retirement_records').fetchone()),before)
+        # Reopening observation remains live even though the old round is skipped.
+        self.client.merge_request=replace(self.client.merge_request,state='opened')
+        service=self.service()
+        with patch.object(service._synchronizer,'synchronize'), patch.object(self.finalizer,'retire') as retire:
+            service._synchronize_cycle(self.cycle,())
+        self.assertEqual(self.store.get_round(self.cycle)['round_number'],2)
+        retire.assert_not_called()
+
+    def test_only_full_durable_completion_skips_retirement(self):
+        """Archived, deleted-only, failed and unreadable journals cannot imply success."""
+        self.archive()
+        candidate=dict(path='analysis/owned',kind='file',size=1,sha256='a'*64)
+        cases=[('pending',None,None,None),
+               ('prepared',dict(candidates=[candidate]),{},None),
+               ('verification_pending',dict(candidates=[candidate]),
+                {'analysis/owned':dict(stage='deleted')},None),
+               ('verification_pending',dict(candidates=[]),{'_verification':dict(complete=False)},None),
+               ('failed',dict(candidates=[]),{'_verification':dict(complete=True)},'retirement:failure')]
+        for expected,plan,progress,reason in cases:
+            with self.subTest(state=expected):
+                with self.store._database() as db:
+                    db.execute('DELETE FROM retirement_records')
+                    db.execute('UPDATE cycle_rounds SET blocked_reason=?',(reason,))
+                    if plan is not None:
+                        db.execute('INSERT INTO retirement_records VALUES(?,?,?)',
+                            (self.cycle,json.dumps(plan),json.dumps(progress)))
+                self.assertEqual(self.store.retirement_status(self.store.get_round(self.cycle)),expected)
+                with patch.object(self.finalizer,'retire') as retire:
+                    self.service()._synchronize_cycle(self.cycle,())
+                retire.assert_called_once()
+        with patch.object(self.store,'retirement_status',side_effect=ValueError('unreadable')), \
+             patch('ioscoverage.server.repository_sync.write_log') as log, \
+             patch.object(self.finalizer,'retire') as retire:
+            self.service()._retire_archived_rounds(self.cycle)
+            retire.assert_not_called()
+            self.assertEqual(log.call_args.args[1],'mr_retirement_failed')
+
+    def test_many_completed_rounds_only_read_their_own_control_records(self):
+        """Larger completed history must not turn polling into filesystem maintenance."""
+        self.archive()
+        self.retire()
+        owner=self.store.get_round(self.cycle)
+        with self.store._database() as db:
+            columns=list(owner)
+            for number in range(2,26):
+                row=dict(owner,round_number=number,task_id=str(uuid.uuid4()))
+                db.execute('INSERT INTO cycle_rounds('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',
+                    tuple(row[c] for c in columns))
+                candidates=[dict(path='analysis/round-'+str(number)+'/'+str(i)) for i in range(200)]
+                progress={c['path']:dict(stage='deleted') for c in candidates}
+                progress['_verification']=dict(complete=True)
+                db.execute('INSERT INTO retirement_records VALUES(?,?,?)',
+                    (row['task_id'],json.dumps(dict(candidates=candidates)),json.dumps(progress)))
+            row=dict(owner,round_number=26,task_id=str(uuid.uuid4()))
+            db.execute('INSERT INTO cycle_rounds('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',
+                tuple(row[c] for c in columns))
+            access=' '.join(str(tuple(r)) for r in db.execute(
+                'EXPLAIN QUERY PLAN SELECT progress_json,plan_json FROM retirement_records WHERE task_id=?',
+                (self.cycle,)))
+            self.assertIn('SEARCH',access)
+        queries=[]
+        connection=self.store._connection
+        def traced():
+            db=connection()
+            db.set_trace_callback(queries.append)
+            return db
+        with patch.object(self.store,'_connection',side_effect=traced), \
+             patch.object(self.finalizer,'retire') as retire, \
+             patch.object(MRArchiveStore,'load') as load, \
+             patch.object(MRRoundRetirement,'plan') as plan, \
+             patch.object(self.store.reader_gate,'drain') as drain:
+            for _ in range(3):
+                self.service()._retire_archived_rounds(self.cycle)
+            self.assertEqual(retire.call_count,3)
+            self.assertTrue(all(call.args==(self.cycle,26) for call in retire.call_args_list))
+            for work in (load,plan,drain):
+                work.assert_not_called()
+        reads=[q for q in queries if q.startswith('SELECT progress_json,plan_json FROM retirement_records')]
+        self.assertEqual(len(reads),26*3)
+        self.assertTrue(all('WHERE task_id=' in q for q in reads))
+
+    def test_shared_invalidation_targets_consumers_and_survives_a_new_worker(self):
+        """Cycle-wide markers cannot rule out recovery dependencies on a released consumer."""
+        from ioscoverage.lifecycle.mr_retirement_claims import RetirementClaims
+        self.archive()
+        self.retire()
+        owner=self.store.get_round(self.cycle)
+        consumer='analysis/cycle-coverage/'+self.cycle+'/build/consumer'
+        tasks=[]
+        with self.store._database() as db:
+            for number,shared in enumerate(([],[dict(consumers=[dict(relative=consumer+'-unrelated')])],
+                    [dict(consumers=[dict(relative=consumer)])],[dict(consumers=[])]),2):
+                row=dict(owner,round_number=number,task_id=str(uuid.uuid4()))
+                columns=list(row)
+                db.execute('INSERT INTO cycle_rounds('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',
+                    tuple(row[c] for c in columns))
+                db.execute('INSERT INTO retirement_records VALUES(?,?,?)',(row['task_id'],json.dumps(dict(candidates=[])),
+                    json.dumps(dict(_verification=dict(complete=True,shared_consumers=shared)))))
+                tasks.append(row)
+        cleaner=MRRoundRetirement(self.paths,automatic=True)
+        plan=dict(cycle_id=self.cycle,task_id=self.cycle,candidates=[dict(path=consumer,kind='tree')])
+        RetirementClaims.invalidate_shared_verifications(cleaner,plan,{consumer:dict(stage='deleted')})
+        self.assertTrue(all(self.store.retirement_status(row)=='complete' for row in tasks))
+        RetirementClaims.invalidate_shared_verifications(cleaner,plan,{})
+        self.assertEqual([self.store.retirement_status(row) for row in tasks],
+            ['complete','verification_pending','verification_pending','verification_pending'])
+        with patch.object(self.finalizer,'retire') as retire:
+            self.service()._retire_archived_rounds(self.cycle)
+            self.assertEqual([call.args for call in retire.call_args_list],[(self.cycle,3),(self.cycle,4),(self.cycle,5)])
+
     def stopped(self,build):
         """Representative real producer layouts, including failures before inputs.json exists."""
         paths=[self.paths.analysis_dir/'single-build'/'.failed'/build/'attempt',
@@ -74,7 +205,7 @@ class AutomaticRetirementTests(unittest.TestCase):
                 (path/'failure.json').write_text(json.dumps(dict(cycle_id=self.cycle,build_id=build,error='old_llvm_failure')))
         return paths
 
-    def test_closed_and_merged_worker_automatically_converges_and_rechecks_after_restart(self):
+    def test_closed_and_merged_worker_automatically_converges_and_reuses_completion_after_restart(self):
         for state in ('closed','merged'):
             with self.subTest(state=state):
                 if state=='merged':

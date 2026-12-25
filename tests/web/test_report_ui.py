@@ -574,7 +574,7 @@ class CoverageReportHTTPTests(unittest.TestCase):
         self.assertIn("Show uncovered lines only", text)
         self.assertIn('<html lang="en">', text)
         self.assertNotRegex(text, r"[\u4e00-\u9fff]")
-        self.assertIn("setTimeout(refresh, 2000)", text)
+        self.assertIn("setTimeout(refresh, 5000)", text)
         self.assertNotIn("sessionStorage", text)
         self.assertNotIn("ios-coverage-operator-token", text)
         self.assertNotIn("Authorization", text)

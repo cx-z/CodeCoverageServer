@@ -48,7 +48,7 @@ substituting the last formal report.
 
 ## Ended round lifecycle owner
 
-The serial worker resumes archived rounds' retirement before remote MR lookup,
+The serial worker resumes unfinished archived rounds' retirement before remote MR lookup,
 then discovers closed/merged cutoffs, finalizes drained work and retires newly
 published archives in the same sweep. Each round's retirement failure is isolated
 and retried on the next sweep, including after restart or while GitLab is down.
@@ -56,6 +56,18 @@ One Cycle synchronization keeps a local set of attempted round numbers: existing
 archives are attempted before lookup, while the post-finalization pass attempts
 only newly archived rounds. Success and failure both count as an attempt for this
 pass, avoiding duplicate reader drains without changing validation or deletion.
+Before calling retirement, it reads the exact round's durable `retirement_status`.
+`complete` skips the maintenance owner, reader drain, inventory, archive hashing
+and journal writes, including on startup after a restart. Archived alone and
+legacy all-deleted journals without scope verification never authorize this skip.
+Read failures keep the existing per-round failure/retry boundary. Completed
+rounds remain in MR discovery so reopening still creates an independent round.
+When online or reviewed offline retirement starts releasing pending candidates,
+`RetirementClaims` durably invalidates completed same-Cycle scope proofs that
+retain shared material before isolation. Cycle-wide formal markers do not exclude
+recovery consumers and are not used to narrow this invalidation. Those shared
+owners resume ordinary retirement on a later sweep;
+unchanged completed rounds require no periodic file audit.
 Reopened rounds keep distinct task/Build ownership. HTTP repair still obtains
 only registered required SHAs; it cannot reopen ended input intake.
 

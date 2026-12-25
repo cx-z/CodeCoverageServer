@@ -275,6 +275,17 @@ stopped-attempt audit and post-deletion classification. A `/1` all-deleted ledge
 is `verification_pending` until the normal service re-inventories actual files.
 Only an empty residual set with validated archive/receipt/shared keepers yields
 `complete`; failure never rewrites accepted identity or coverage success.
+Automatic sweeps reuse this durable result without rescanning completed rounds.
+`mr_retirement_claims.py` invalidates a completed shared owner's `_verification`
+before a peer journal isolates pending candidates in the same Cycle. Existing
+formal/orchestration markers are Cycle-wide, not exhaustive per-object consumer
+lists; completed owners with shared retention therefore invalidate conservatively
+on same-Cycle release even when their markers appear unrelated. Online maintenance
+and reviewed offline apply both commit this update under their existing exclusive
+ownership before deletion, so a
+restart resumes the affected owner through `verification_pending`. No new table
+or process-local completion cache is involved. Explicit audits and archive/receipt
+readers retain their independent physical validation duties.
 `CoverageStore.reader_gate` is shared across round facades and request consumers;
 maintenance drains it before taking the mutation guard.
 

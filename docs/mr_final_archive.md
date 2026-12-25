@@ -143,11 +143,19 @@ round tasks; archived tasks cannot be retried.
 ## Automatic retirement
 
 Normal `RepositorySyncService` startup and periodic sweeps (default 60 seconds)
-resume every archived round before remote GitLab observation, and retire newly
+resume unfinished archived rounds before remote GitLab observation, and retire newly
 published archives in that same sweep. GitLab unavailability does not prevent
 already archived rounds from retiring. Reopening and an older blocked retirement
 have distinct task/Build ownership. No per-round authorization or offline command
 is needed. `--disable-mr-finalization` deliberately pauses both lifecycle writers.
+
+A round whose durable `retirement_status` is `complete` skips automatic retirement
+before scheduler pause or reader drain. Startup also reuses that result; it does
+not repeat an inventory or archive/file hash scan merely because the service
+restarted. Missing, failed, prepared and `verification_pending` results still use
+the full recovery path. Completed rounds remain visible to remote lifecycle
+observation and reopening. This is a scheduling result, not permission to bypass
+archive reads, exact receipt validation or an explicitly requested offline audit.
 
 `MRRoundRetirement.run_online` verifies the service runtime lease, serializes its
 scheduler maintenance owner, pauses claims and proves the analysis process group
@@ -201,9 +209,17 @@ original artifacts/payloads and abandoned temporary files can retire. Old failed
 summaries do not retain an entire analysis closure. Android still fully validates
 each **surviving** formal/current/history/recovery consumer and its exact raw/fixed
 closure. A stopped ended-round attempt is not such a consumer. Retained shared
-objects record exact consumer/completion proof, stay in the post-isolation keeper
-set, and are reconsidered each sweep; the last consumer's release makes them
-collectible. Small receipt/control metadata is preserved independently of whole
+objects stay in the post-isolation keeper set with validated dependency proof.
+Their stored formal/orchestration markers are Cycle-wide and do not exhaust
+per-object recovery consumers. When a peer journal has pending candidates to
+release, `RetirementClaims` conservatively commits `_verification.complete=false`
+for completed same-Cycle owners with shared retention before the first isolation.
+Both online maintenance and reviewed offline apply do this under their existing
+exclusive ownership; offline dry-run does not invalidate completion. Unrelated
+Cycles and completed owners without shared retention stay untouched.
+This invalidation survives a crash, and the ordinary later sweep re-proves the
+remaining closure and releases newly collectible material. Unfinished journals
+continue proving all surviving consumers on each resume. Small receipt/control metadata is preserved independently of whole
 Build/source/report trees. Already absent original bytes are recorded as
 `unavailable_before_retirement`, never counted as bytes deleted; replay still
 validates the original receipt and uploaded content.
@@ -251,7 +267,7 @@ file bytes are not physical APFS free-space savings.
 
 The legacy stopped-service exact plan/apply CLI remains an optional repair/audit
 interface with its original conservative contract, not a prerequisite for normal
-retirement. A legacy completed or interrupted ledger is automatically resumed and
+retirement. A legacy all-deleted ledger without a final scope proof or an interrupted ledger is automatically resumed and
 then expanded by the actual automatic inventory; its candidate count alone never
 certifies completion. The legacy apply result reports `journal_completed: true`,
 `completed: false` and `verification_pending` until normal automatic scope

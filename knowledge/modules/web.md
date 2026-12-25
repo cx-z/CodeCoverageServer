@@ -55,6 +55,14 @@ details and end their loading state before hiding the view.
 
 The Cycle detail shell and its dynamic labels, analysis states, fallback/no-report notices and annotation feedback use English. The document declares `lang="en"`; timestamps use `en-US` formatting in the browser’s local time zone. Source text and repository paths retain their original contents.
 
+The Cycle report starts its first refresh immediately and schedules the next
+automatic refresh five seconds after the entire round completes, including the
+administrator's sequential `/analysis` read. Shared in-flight refresh ownership
+prevents overlapping polls; interaction/expiry refreshes remain immediate.
+Archived views retain the 60-second reopening interval. Errors use the last known
+lifecycle (five seconds before any successful view); a newly observed active
+round restores five seconds. Other pages and the extension keep their own timers.
+
 Analysis labels prefer the server's additive `display_status`: Waiting for Build and Waiting for Test Data use the waiting color and retain available coverage/source details. Both ordinary Cycle polling and the administrator's analysis refresh use this field. Raw failed attempts keep diagnostic errors without presenting expected input waits as execution failures; genuine failures still display Failed.
 
 The Cycle workbench uses English throughout its shell, submission feedback and clipboard notices, with `MR Code Coverage` as both its heading and browser title. It declares `lang="en"` and formats update timestamps with `en-US` in the browser’s local time zone.

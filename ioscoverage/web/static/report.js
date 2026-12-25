@@ -124,7 +124,7 @@
         return null;
       } finally {
         clearTimeout(refreshTimer);
-        refreshTimer = report?.lifecycle === 'archived' ? setTimeout(refresh, 60000) : setTimeout(refresh, 2000);
+        refreshTimer = report?.lifecycle === 'archived' ? setTimeout(refresh, 60000) : setTimeout(refresh, 5000);
       }
     }
     async function refreshAdminState() {

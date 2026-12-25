@@ -18,8 +18,10 @@ function detail(s, text = 'latest documentation') {
   return {cycle_id:'cycle', presentation_id:s.presentation_id, page_version:s.page_version,
     file:s.projection.files[0], lines:[{new_line_number:3, state:'not_measurable', coverage_source:'none', source_text:text}]};
 }
-function page() {
+function page({admin = false, script = source} = {}) {
   const elements = new Map(), calls = [], pending = [], timers = [];
+  const scheduled = new Map();
+  let now = 0, timerId = 0;
   function element() {
     return {children:[], handlers:{}, hidden:true, checked:false,
       append(...items) { this.children.push(...items); },
@@ -35,18 +37,96 @@ function page() {
   const context = vm.createContext({document, URLSearchParams,
     fetch(path, options) {
       calls.push(path);
-      if (path === '/api/v1/auth/session') return Promise.reject(new Error('anonymous'));
-      return new Promise((resolve, reject) => pending.push({path, options, resolve, reject}));
-    }, setTimeout:(_callback, delay)=>{timers.push(delay);return 1;}, clearTimeout:()=>{}});
-  vm.runInContext(source, context);
+      if (path === '/api/v1/auth/session') return admin
+        ? Promise.resolve({ok:true, json:async()=>({user:{role:'admin'}})})
+        : Promise.reject(new Error('anonymous'));
+      return new Promise((resolve, reject) => pending.push({path, options, resolve, reject, started:now}));
+    }, setTimeout:(callback, delay)=>{
+      timers.push(delay); scheduled.set(++timerId, {callback, due:now + delay}); return timerId;
+    }, clearTimeout:id=>scheduled.delete(id)});
+  vm.runInContext(script, context);
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  async function advance(milliseconds) {
+    now += milliseconds;
+    for (const [id, timer] of [...scheduled]) {
+      if (timer.due <= now) { scheduled.delete(id); timer.callback(); }
+    }
+    await tick();
+  }
   async function reply(payload, status = 200, index = 0) {
     pending.splice(index, 1)[0].resolve({ok:status === 200, status, json:async()=>payload});
     await tick();
   }
-  return {context, calls, pending, timers, reply, tick, heading, document, el:id=>document.getElementById(id),
+  return {context, calls, pending, timers, reply, tick, advance, scheduled, heading, document, el:id=>document.getElementById(id),
     run:script=>vm.runInContext(script, context)};
 }
+
+test('automatic polling waits five seconds after the entire round, including admin state', async () => {
+  for (const admin of [false, true]) {
+    const p = page({admin}); await p.tick();
+    assert.equal(p.pending.length, 1); // Initial load is immediate.
+    await p.advance(20000);
+    assert.equal(p.pending.length, 1); // Slow requests never overlap.
+    assert.equal(p.scheduled.size, 0);
+    await p.reply(snapshot());
+    if (admin) {
+      assert.match(p.pending[0].path, /\/analysis$/);
+      assert.equal(p.scheduled.size, 0);
+      await p.advance(20000);
+      assert.equal(p.pending.length, 1);
+      await p.reply({status:'succeeded'});
+    }
+    assert.equal(p.timers.at(-1), 5000);
+    assert.equal(p.scheduled.size, 1);
+    await p.advance(4999); assert.equal(p.pending.length, 0);
+    await p.advance(1); assert.equal(p.pending.length, 1);
+    assert.match(p.pending[0].path, /\/mr-presentation$/);
+    // An interactive refresh joins the in-flight poll, rather than duplicating it.
+    const refresh = p.run('refresh()');
+    assert.equal(p.pending.length, 1);
+    await p.reply(snapshot());
+    if (admin) await p.reply({status:'succeeded'});
+    await refresh;
+    assert.equal(p.scheduled.size, 1);
+  }
+});
+
+test('archive and reopening switch between sixty and five seconds, including read failures', async () => {
+  const p = page(); await p.tick();
+  await p.reply({error:'reader_maintenance_busy'}, 503);
+  assert.equal(p.timers.at(-1), 5000);
+  await p.advance(5000); await p.reply(snapshot());
+  const archived = {...snapshot(), lifecycle:'archived', round_number:1, archives:[],
+    archived_at:'2026-01-01T00:00:00Z', notice:'Final MR coverage'};
+  // Explicit refresh remains immediate despite the pending automatic timer.
+  const manual = p.run('refresh()');
+  assert.equal(p.pending.length, 1);
+  await p.reply(archived); await manual;
+  assert.equal(p.scheduled.size, 1);
+  assert.equal(p.timers.at(-1), 60000);
+  await p.advance(59999); assert.equal(p.pending.length, 0);
+  await p.advance(1); await p.reply({error:'reader_maintenance_busy'}, 503);
+  assert.equal(p.timers.at(-1), 60000);
+  await p.advance(60000); await p.reply({...snapshot(), lifecycle:'active', round_number:2});
+  assert.equal(p.timers.at(-1), 5000);
+});
+
+test('the same two-second response latency produces fewer automatic rounds', async () => {
+  async function count(script) {
+    const p = page({script}); await p.tick();
+    for (let second = 0; second < 30; second++) {
+      await p.advance(1000);
+      if (p.pending.length && p.pending[0].started + 2000 <= (second + 1) * 1000) {
+        await p.reply(snapshot());
+      }
+    }
+    return p.calls.filter(path=>path.endsWith('/mr-presentation')).length;
+  }
+  const previous = await count(source.replace('setTimeout(refresh, 5000)', 'setTimeout(refresh, 2000)'));
+  const current = await count(source);
+  assert.equal(previous, 8);
+  assert.equal(current, 5);
+});
 
 test('latest MR counts and source are separate from formal build percentage', async () => {
   const p = page(); await p.tick(); const s = snapshot(); await p.reply(s);

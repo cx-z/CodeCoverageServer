@@ -97,7 +97,15 @@ class AndroidMRRetirementTests(unittest.TestCase):
     def test_new_round_retires_while_old_journal_waits_for_transient_failure(self):
         self._online_cross_round_recovery(interleaved=True)
 
-    def _online_cross_round_recovery(self, *, interleaved):
+    def test_offline_consumer_retirement_requeues_completed_shared_history(self):
+        """Reviewed offline apply must wake shared owners before workers resume."""
+        self._online_cross_round_recovery(interleaved=False,release='offline')
+
+    def test_recovery_consumer_release_with_unrelated_formal_markers_requeues_history(self):
+        """Cycle-wide formal markers do not exhaust the actual recovery consumers."""
+        self._online_cross_round_recovery(interleaved=False,release='recovery')
+
+    def _online_cross_round_recovery(self, *, interleaved, release='online'):
         """Keep real Android shared closures across both possible retirement orders."""
         import uuid
         from dataclasses import replace
@@ -166,7 +174,29 @@ class AndroidMRRetirementTests(unittest.TestCase):
         self.f.build=new_build
         new_raw=self.f.publish(new_inputs)
         history=[dict(build_id=old_build,git_sha='a'*40,input_sha=old_raw.name,completion_sha=file_identity(old_raw/'complete.json')['sha256'])]
-        formal,_=self.fixture.publisher.formal(new_raw,history)
+        formal,formal_inputs=self.fixture.publisher.formal(new_raw,history)
+        failed=None
+        if release=='recovery':
+            import shutil
+            failed=self.f.paths.analysis_dir/'.failed'/'round-two-recovery'
+            failed.mkdir(parents=True)
+            write(failed/'inputs.json',formal_inputs)
+            shutil.rmtree(formal)
+            shutil.rmtree(self.f.paths.analysis_dir/'cycle-latest'/cycle/formal.name)
+            archive(2)
+            third=store.observe_mr_lifecycle(cycle,{**observation,'state':'opened'})
+            third_build=str(uuid.uuid4())
+            third_manifest={**manifest,'build_id':third_build}
+            third_directory=self.f.paths.data_dir/'cycles'/cycle/'builds'/third_build
+            third_directory.mkdir(parents=True)
+            write(third_directory/'manifest.json',third_manifest)
+            insert_build(third_build,third['round_number'])
+            third_inputs={**new_inputs,'build_id':third_build,'manifest_sha256':identity(third_manifest),
+                'runs':[dict(r,id=str(uuid.uuid4()),build_id=third_build) for r in new_inputs['runs']]}
+            self.f.build=third_build
+            third_raw=self.f.publish(third_inputs)
+            # This formal report has no history dependency on the old Build.
+            formal,_=self.fixture.publisher.formal(third_raw)
         before=self.fixture.store._load_state(cycle,self.fixture.publisher.state(formal))
         scheduler=AnalysisScheduler(store.analysis_state_store,lambda:None)
         cleaner=MRRoundRetirement(self.f.paths)
@@ -223,12 +253,64 @@ class AndroidMRRetirementTests(unittest.TestCase):
             self.assertTrue(old_raw.exists())
             self.assertTrue(later_raw.exists())
             self.assertEqual(self.fixture.store._load_state(cycle,self.fixture.publisher.state(formal)),before)
-            archive(2)
-            MRRoundRetirement(self.f.paths).run_online(cycle,2,lease,scheduler,store)
-            result=MRRoundRetirement(self.f.paths).run_online(cycle,1,lease,scheduler,store)
-            self.assertTrue(result['verification']['complete'])
-            self.assertEqual(result['verification']['categories_bytes']['shared'],0)
+            if release=='recovery':
+                self.assertTrue(failed.exists())
+                shared=result['verification']['shared_consumers']
+                self.assertTrue(shared)
+                self.assertTrue(all(entry['consumers'] for entry in shared))
+            else:
+                archive(2)
+            import logging
+            from ioscoverage.server.mr_finalization import MRFinalizer
+            from ioscoverage.server.repository_sync import RepositorySyncService
+            service=RepositorySyncService(store,None,logging.getLogger('android-shared-release'))
+            service.finalizer=MRFinalizer(store,None,scheduler,lease,None)
+            if release=='offline':
+                lease.release()
+                try:
+                    offline=MRRoundRetirement(self.f.paths)
+                    plan=offline.run(cycle,2)
+                    self.assertFalse(plan['blocked'])
+                    self.assertEqual(store.retirement_status(store.get_round(cycle,1)),'complete')
+                    with patch.object(SecureRuntimeDeletion,'_observe_operation',interrupt):
+                        interrupted.clear()
+                        with self.assertRaises(Exception):
+                            offline.run(cycle,2,apply=True,expected_plan=plan)
+                    self.assertTrue(interrupted)
+                    self.assertEqual(store.retirement_status(store.get_round(cycle,1)),'verification_pending')
+                    self.assertTrue(offline.run(cycle,2,apply=True,expected_plan=plan)['journal_completed'])
+                finally:
+                    lease.acquire()
+            elif release=='recovery':
+                with patch.object(service.finalizer,'retire',wraps=service.finalizer.retire) as retire:
+                    service._retire_archived_rounds(cycle)
+                    # The old owner starts complete; the second round releases recovery.
+                    self.assertEqual([call.args for call in retire.call_args_list],[(cycle,2)])
+                self.assertFalse(failed.exists())
+                self.assertTrue(old_raw.exists())
+            else:
+                # Persist invalidation before isolation, including interrupted deletion.
+                with patch.object(SecureRuntimeDeletion,'_observe_operation',interrupt):
+                    interrupted.clear()
+                    service._retire_archived_rounds(cycle)
+                self.assertTrue(interrupted)
+            self.assertEqual(store.retirement_status(store.get_round(cycle,1)),'verification_pending')
+            service.finalizer=MRFinalizer(store,None,scheduler,lease,None)
+            for _ in range(3):
+                service._retire_archived_rounds(cycle)
+            for number in (1,2):
+                self.assertEqual(store.retirement_status(store.get_round(cycle,number)),'complete')
+            with store._database() as db:
+                progress=[json.loads(r[0]) for r in db.execute('SELECT progress_json FROM retirement_records')]
+            self.assertTrue(all(p['_verification']['categories_bytes']['shared']==0 for p in progress))
+            with patch.object(service.finalizer,'retire') as retire:
+                service._retire_archived_rounds(cycle)
+                retire.assert_not_called()
         self.assertFalse(old_raw.exists())
         self.assertFalse(self.fixture.fixed['directory'].exists())
-        self.assertFalse(formal.exists())
+        if release=='recovery':
+            self.assertEqual(self.fixture.store._load_state(cycle,self.fixture.publisher.state(formal)),before)
+            self.assertTrue(third_raw.exists())
+        else:
+            self.assertFalse(formal.exists())
         self.assertFalse(later_raw.exists())

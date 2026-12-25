@@ -38,6 +38,37 @@ class RetirementClaims:
                 raise RuntimeCleanupError('mr_retirement_claim_conflict',
                     'Another retirement journal owns this candidate scope; retry its journal first')
 
+    @staticmethod
+    def invalidate_shared_verifications(retirement, plan, progress):
+        """Requeue completed shared owners before this journal can release a consumer.
+
+        Online callers hold the maintenance guard; offline apply holds the runtime
+        lease. Both commit before isolation so interruption cannot strand evidence.
+        Existing consumer markers are Cycle-wide and omit recovery bindings, so
+        they cannot safely narrow which shared owners need another scope proof.
+        """
+        if not any(progress.get(c['path'], {}).get('stage') != 'deleted' for c in plan['candidates']):
+            return
+        with retirement._database(write=True) as db:
+            # Only same-Cycle evidence can participate in the Android history closure.
+            rows = db.execute(
+                'SELECT j.task_id,j.progress_json FROM retirement_records j '
+                'JOIN cycle_rounds r ON r.task_id=j.task_id '
+                "WHERE r.cycle_id=? AND r.lifecycle='archived' AND j.task_id<>?",
+                (plan['cycle_id'], plan['task_id'])).fetchall()
+            for task_id, raw in rows:
+                peer = json.loads(raw)
+                verification = peer.get('_verification', {})
+                if not verification.get('complete'):
+                    continue
+                if not (verification.get('shared_consumers') or
+                        verification.get('categories_bytes', {}).get('shared', 0)):
+                    continue
+                verification['complete'] = False
+                verification['reason'] = 'shared_consumer_retiring'
+                db.execute('UPDATE retirement_records SET progress_json=? WHERE task_id=?',
+                           (canonical(peer), task_id))
+
     def deletion(self, item):
         """Absence alone proves nothing: require exact identity, durable deletion and archive."""
         source = self.retirement.paths.root / item['path']

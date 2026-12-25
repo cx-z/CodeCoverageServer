@@ -223,6 +223,9 @@ class RepositorySyncService:
                 # Failed attempts retry on the next pass, without another immediate drain.
                 attempted.add(owner['round_number'])
                 try:
+                    # Durable completion skips maintenance, including after restart.
+                    if self.coverage_store.retirement_status(owner) == 'complete':
+                        continue
                     self.finalizer.retire(cycle_id,owner['round_number'],cancellation_event=self._cancellation)
                 except Exception as error:
                     write_log(self.logger,'mr_retirement_failed',level=logging.WARNING,

@@ -330,3 +330,16 @@ and a verified migration marker. `source_scopes.py` admits model-only evidence
 under the existing mutation boundary, rechecking same-head App input membership
 before publication. No Build/Run/head/generation mutation occurs.
 [Contract](../../docs/android_measurability.md).
+
+Android storage owns the trusted Git and domain-error adapters to the pinned
+android_materials wire package. Old and new Builds share one analyzer and
+retain their uploaded bytes. Scope lookup keys include the classifier SHA.
+See [offline reindexing and recovery](../../docs/android_packaging_cutover.md).
+
+Android Build intake serializes large receipts per store separately from Run writes.
+The Android receipt guard precedes the shared mutation guard for publication
+and maintenance. Validating uploaded files, Git, ZIP members and producer evidence
+does not hold the shared writer guard. Receipt consumes validated indexes once
+via a callback with archive-scoped reads. Final publication checks round ownership
+again and the insert transaction still promotes only matching pending Runs.
+The service retains the existing replay and archived retirement checks.

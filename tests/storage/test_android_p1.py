@@ -119,6 +119,13 @@ class AndroidP1Tests(unittest.TestCase):
         chain = dict(schema_version=1, build_id=self.build_id, variant="primaryDebug", modules=[":app"], source_before_sha256=hashlib.sha256(encoded(sources)).hexdigest(), source_after_sha256=hashlib.sha256(encoded(sources)).hexdigest(), transforms={}, dex_generated=[], instrumentation_exclusions={})
         bundle = {"source-index.json": encoded(sources), "class-index.json": encoded(classes), "build-chain.json": encoded(chain), "sources/A.java": source, "classes/A.class": raw_class, "compiler/A.class": raw_class}
         if not legacy:
+            from ioscoverage.storage.android_build_proof import CORE, PROFILE
+            sources['schema_version'] = classes['schema_version'] = 2
+            sources['roots'][0]['gitlinks'] = {}
+            classes['classes'][0].update(source_module_id=':app', source_mappings={}, artifact_origins=[])
+            bundle['source-index.json'] = encoded(sources)
+            bundle['class-index.json'] = encoded(classes)
+            chain['source_before_sha256'] = chain['source_after_sha256'] = hashlib.sha256(encoded(sources)).hexdigest()
             scope = dict(format='android-source-scope/1', schema_version=1, git_sha=self.sha,
                 app_module=':app', variant=manifest['variant'], application_id=manifest['application_id'], toolchain=manifest['toolchain'],
                 exporter=dict(init_sha256='1'*64, normalizer_sha256='2'*64), app_inputs_complete=True, limitations=[],
@@ -129,7 +136,9 @@ class AndroidP1Tests(unittest.TestCase):
                 compiler_inputs=[{k:s[k] for k in ('source_root_id','module_id','path','sha256')} for s in sources['files']])
             bundle['source-scope.json'] = encoded(scope)
             chain.update(schema_version=3, source_scope_sha256=hashlib.sha256(bundle['source-scope.json']).hexdigest(),
-                pipeline=dict(toolchain=manifest['toolchain'],plugins=[dict(type='Fixture',filename=None,sha256=None)],artifacts=[],
+                pipeline=dict(toolchain=manifest['toolchain'],plugins=[
+                    dict(type='coverage-engine-profile:'+PROFILE, filename='org.jacoco.core-0.8.16-asm-bounds-v1.jar', sha256=CORE),
+                    dict(type='coverage-engine-installation:'+PROFILE, filename='engine.json', sha256='1'*64)],artifacts=[],
                     modules=[dict(module_id=':app',namespace=None,variant=manifest['variant'],source_root_id='main',commit=self.sha)]))
             bundle['build-chain.json'] = encoded(chain)
         identity = {k:v for k,v in manifest.items() if k not in {"scope_policy", "toolchain", "artifacts"}}
@@ -400,7 +409,7 @@ class AndroidP1Tests(unittest.TestCase):
         self.sha = subprocess.check_output(["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True).strip()
         def mutation(apk, bundle, wrong=False):
             sources = json.loads(bundle["source-index.json"])
-            sources["roots"] = [dict(source_root_id="embedded", kind="embedded", commit="0" * 40 if wrong else child_sha, gitlink_path="embedded")]
+            sources["roots"] = [dict(source_root_id="embedded", kind="embedded", commit="0" * 40 if wrong else child_sha, gitlink_path="embedded", gitlinks={})]
             sources["files"][0]["source_root_id"] = "embedded"
             bundle["source-index.json"] = encoded(sources)
             classes = json.loads(bundle["class-index.json"]); classes["classes"][0]["source_root_id"] = "embedded"

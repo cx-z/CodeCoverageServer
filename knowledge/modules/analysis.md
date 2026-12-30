@@ -325,3 +325,12 @@ policy/config/scope identity participates in engine/results and MR cache keys.
 `analysis/android/inputs.py` owns the normal/migration independent identity recipe.
 Only offline operations import the one-time raw/fixed reuse adapter.
 [Contract and migration](../../docs/android_measurability.md).
+
+### Android material distribution
+
+The service pins the standalone android_materials release with distribution.json.
+The helper still has its own installDist source and JAR identity. Toolchain
+policy sources include the shipped material modules. The classifier fingerprint
+includes lexical, path and scope code. A code move requires fresh additive
+classification references before startup. Preserve historical completion and
+use [offline refresh](../../docs/android_packaging_cutover.md).

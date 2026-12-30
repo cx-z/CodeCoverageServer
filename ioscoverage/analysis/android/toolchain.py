@@ -17,7 +17,7 @@ def digest(path):
 
 
 def verify_helper(home):
-    """Share the exact source/dependency/profile gate with the build producer."""
+    """Verify the operator-owned report installation independently of packaging."""
     home = Path(home).resolve()
     manifest = json.loads((home / "engine.json").read_bytes())
     if manifest.get("schema_version") != 1 or manifest.get("jacoco_version") != "0.8.16":
@@ -89,4 +89,7 @@ def load(runtime_root):
     mapping = Path(__file__).parent.parent / 'mapping'
     identity['policy_sources'].update({'mapping/'+name:digest(mapping / name) for name in
         ('jvm_source_non_executable.py','source_non_executable.py','source_comments.py','file_classification.py')})
+    materials = storage.parent / 'android_materials'
+    identity['policy_sources'].update({'android_materials/'+p.name:digest(p)
+                                       for p in materials.glob('*.py')})
     return java,home,identity

@@ -129,7 +129,7 @@ Linux 实际启动、目标发行版/架构/JDK、systemd 空闲与分析中停�
 
 iOS 构建沿用 [coveragectl](../../ios_sdk/build_tool/README.md)。Android 构建另需固定
 Gradle、AGP、Android SDK 与 Kotlin，见 [Android build_tool](../../android_sdk/build_tool/README.md)；
-仅分析无需安装这些构建依赖。`JAVA_HOME` 应与 helper / apksigner 的 Java 匹配。
+仅分析无需安装这些构建依赖。构建机的 `JAVA_HOME` 用于 Gradle、清单工具和 apksigner。服务端报告 helper 独立指定 Java。
 打包凭证只获现有受限 packaging 权限，App 只携带受限 Run Token。App 地址必须
 是设备可达的所属实例地址，不能把打包机 loopback 注入实际设备包。
 
@@ -142,3 +142,6 @@ SQLite，也不能复制部分历史表/材料冒充迁移。升级前停写并�
 ## Optional macOS memory monitoring
 
 Schema 1/2 accept a default-off `memory_monitoring` section independently of platform selection. Linux Android-only remains compatible when omitted/disabled; enabled monitoring rejects during read-only validation. The collector starts after both original dependency preparations, not during `--check-config`. Configuration, selected-instance admin UI/export/diagnostics, quotas, source-identity effects and rollback: [memory monitoring](memory_monitoring.md).
+
+Android 打包机可与服务异机异系统。业务打包使用提供方独立发行件。
+安装、验收及离线切换见 [独立打包维护说明](android_packaging_cutover.md)。

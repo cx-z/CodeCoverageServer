@@ -40,10 +40,12 @@ class BuildStoreMixin:
         self._validate_uploaded_artifact_set(artifacts, artifact_fields)
         manifest_bytes = self._canonical_json_bytes(manifest)
         manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
-        with self._mutation_lock:
+        # Serialize large Android receipts to bound memory. Runs and other
+        # writers need the mutation guard only during final publication.
+        android = normalized.get("platform") == "android"
+        with self._android_receipt_lock if android else self._mutation_lock:
             cycle = self.get_cycle(cycle_id)
             definition = self.project_definition(cycle["project"])
-            android = normalized.get("platform") == "android"
             if android != (definition.platform == "android"):
                 raise CoverageStoreError("build_platform_mismatch", "Build platform differs from registered project")
             if not android and self.artifact_validator is None:
@@ -91,7 +93,7 @@ class BuildStoreMixin:
                 )
 
             with self._database() as connection:
-                self._check_round_input(connection, cycle_id, build_id=build_id,
+                initial = self._check_round_input(connection, cycle_id, build_id=build_id,
                     confirmation=round_confirmation, manifest_sha=manifest_sha256)
             self._validate_build_git_snapshot(normalized, definition.project)
             staging_dir = self._make_staging_directory("build")
@@ -119,14 +121,12 @@ class BuildStoreMixin:
                     )
                     artifact_paths[field_name] = destination
                 if android:
-                    validate_bundle(artifact_paths, normalized, self.project_registry.repository(definition.project), max_artifact_bytes)
-                    from .android_measurability import register_context
+                    from functools import partial
+                    from .android_measurability import receipt_context, register_context
                     from .reports import CoverageReportError
-                    try:
-                        register_context(self.data_dir.parent/'analysis', manifest, definition,
-                                         artifact_paths['analysis_bundle'], database_path=self.database_path)
-                    except (ValueError, KeyError, TypeError, CoverageReportError) as error:
-                        raise CoverageStoreError('invalid_android_source_scope', 'Android source scope is invalid or conflicts with App inputs') from error
+                    document = validate_bundle(artifact_paths, normalized,
+                        self.project_registry.repository(definition.project), max_artifact_bytes,
+                        receipt=partial(receipt_context, manifest, definition))
                     os.chmod(artifact_paths["apk"], 0o600)
                 else:
                     try:
@@ -158,13 +158,27 @@ class BuildStoreMixin:
                         if self.macho_compression_observer is not None:
                             self.macho_compression_observer(dict(outcome, cycle_id=cycle_id, build_id=build_id))
                 self._fsync_directory(artifact_dir)
-                recovered = self._publish_input(staging_dir, final_dir)
-                try:
-                    self._insert_build(normalized, manifest_sha256, manifest_bytes.decode("utf-8"), round_confirmation)
-                except Exception:
-                    if not recovered:
-                        shutil.rmtree(str(final_dir), ignore_errors=True)
-                    raise
+                with self._mutation_lock:
+                    if android:
+                        with self._database() as connection:
+                            current = self._check_round_input(connection, cycle_id, build_id=build_id,
+                                confirmation=round_confirmation, manifest_sha=manifest_sha256)
+                        if current['round_number'] != initial['round_number']:
+                            raise CoverageStoreError('build_round_conflict', 'Build round changed during validation')
+                        if self._find_build(build_id) is not None:
+                            raise CoverageStoreError('build_id_conflict', 'Build identity already registered')
+                        try:
+                            register_context(self.data_dir.parent/'analysis', manifest, definition,
+                                             document, database_path=self.database_path)
+                        except (ValueError, KeyError, TypeError, CoverageReportError) as error:
+                            raise CoverageStoreError('invalid_android_source_scope', 'Android scope publication failed') from error
+                    recovered = self._publish_input(staging_dir, final_dir)
+                    try:
+                        self._insert_build(normalized, manifest_sha256, manifest_bytes.decode("utf-8"), round_confirmation)
+                    except Exception:
+                        if not recovered:
+                            shutil.rmtree(str(final_dir), ignore_errors=True)
+                        raise
             finally:
                 if staging_dir.exists():
                     shutil.rmtree(str(staging_dir), ignore_errors=True)

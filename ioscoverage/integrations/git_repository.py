@@ -117,6 +117,11 @@ class GitRepository:
         self._validate_source_path(path)
         return self._run(["show", sha + ":" + path], text_output=False).stdout
 
+    def is_regular_blob(self, sha, path):
+        """Reject symlinks and gitlinks before reading a scope file."""
+        tree = self._run(['--literal-pathspecs', 'ls-tree', '-z', sha, '--', path]).stdout
+        return tree.startswith(('100644 blob ', '100755 blob '))
+
     def gitlink_commit(self, sha: str, path: str) -> str:
         """Resolves one literal fixed-tree gitlink without opening a child worktree."""
 

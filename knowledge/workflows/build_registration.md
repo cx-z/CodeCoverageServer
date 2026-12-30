@@ -31,3 +31,21 @@ offline migration; replay of already registered exact bytes retains the original
 early-return boundary. Missing new scope is an explicit upgrade error, never a
 legacy classification fallback. Deploy and verify the advertised scope capability
 before promoting new packaging tools. [Scope contract](../../docs/android_measurability.md).
+
+## Android standalone producer
+
+A build host uses the provider's standalone kit. Complete APK, manifest and
+analysis_bundle are unchanged. The service owns authoritative receipt against
+the registered Git repository. The pinned ioscoverage/android_materials package
+contains wire readers and policy primitives only. storage/material_validation.py
+translates errors and storage/android_build_proof.py verifies the producer's
+profile, plugin-bound transforms, source packages and component ownership at
+receipt. The offline refresh command is never called at registration. See
+[provider and maintenance procedure](../../docs/android_packaging_cutover.md).
+
+First registration, including recovered original materials, requires both
+indexes at schema 2, chain 3 and scope 1. The service verifies the fixed core,
+installation declaration, ordered transforms, compiler module/root and exact
+SMAP owners. Historical read and exact replay retain their original evidence.
+The common classification path grammar remains a pure function shared with the
+wire package. Project policy and storage errors remain service responsibilities.

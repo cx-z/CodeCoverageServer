@@ -27,7 +27,8 @@ class AndroidMeasurabilityMigrationTests(unittest.TestCase):
         self.legacy_artifacts={role:(name,stream.getvalue()) for role,(name,stream) in artifacts.items()}
         # Represent an already accepted old installation, rather than weaken
         # today's new-Build receipt gate in production.
-        with patch('ioscoverage.storage.android_measurability.register_context'):
+        with patch('ioscoverage.storage.android_measurability.receipt_context'), \
+                patch('ioscoverage.storage.android_measurability.register_context'):
             f.store.register_build(manifest,artifacts,1024*1024)
         self.paths=RuntimePaths.from_root(f.root);self.paths.prepare_directories()
         self.paths.projects_file.write_text(json.dumps(f.registry.to_document()))

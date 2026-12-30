@@ -50,3 +50,14 @@ HTTP/readers/analyzers never import it. Apply backs up consistent DB/config/stat
 publishes new evidence through production writers and switches durable generations;
 verify completes the startup marker. Paired source/reference backup and isolation
 restore are operational prerequisites. [Runbook](../../docs/android_measurability.md).
+
+Provider-only scripts/vendor_android_materials.py pins the standalone source
+distribution. Offline refresh_android_materials.py validates active Android
+inputs and appends matching classification references under the runtime lock.
+Neither tool is a worker or startup dependency. See the
+[maintenance procedure](../../docs/android_packaging_cutover.md).
+
+Refresh enumerates published heads separately for every Cycle with a live Android
+round, including model-only keys. It compares the entire publication set and
+reads back through production discovery. The provider checks vendored sources
+against the trusted SDK with `--source` before release.

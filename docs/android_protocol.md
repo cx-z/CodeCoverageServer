@@ -268,7 +268,7 @@ not shadow the derivative. No client-controlled executable path or profile
 selection is accepted by analysis.
 
 The generic Coverage Debug producer binds this profile at prepare and checks the
-installation manifest SHA at build/export/finalize. Its schema-2 build-chain
+installation manifest SHA at build/export/finalize. Its build-chain
 `plugins` proof additionally records `coverage-engine-profile:<id>` (derived core
 filename/SHA) and `coverage-engine-installation:<id>` (engine.json/SHA). These are
 tool identities, not APK source exclusions or module selectors. Historical
@@ -433,3 +433,15 @@ semantics. Capabilities advertises `source_scope_contract: android-source-scope/
 Deploy the compatible server before switching shared packaging entry points.
 The [scope/classification contract and migration runbook](android_measurability.md)
 defines component evidence, roles, limits, normal input identity and offline migration.
+
+## Independent packaging release
+
+The complete producer uses manifest 2, class/source indexes 2, build-chain 3
+and source-scope 1. Registration retains the original signed APK and exact
+archive. The installation plugin digest identifies the producer's inventory
+and instrumentation component. The installed server report helper has an
+independent source and JAR manifest. Both use the same pinned derived core.
+The server independently validates bytes, fixed sources, DEX probe identity,
+scope, transform and owner consistency. A component declaration alone cannot
+prove the behavior of an arbitrary compiler. See the
+[provider and maintenance procedure](android_packaging_cutover.md).

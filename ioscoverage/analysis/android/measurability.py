@@ -38,7 +38,9 @@ def policy_identity():
     paths=('analysis/android/measurability.py','coverage_classification.py',
            'analysis/mapping/file_classification.py','analysis/mapping/source_non_executable.py',
            'analysis/mapping/jvm_source_non_executable.py','analysis/mapping/source_comments.py',
-           'analysis/android/source_classification.py','storage/android_source_scope.py')
+           'analysis/android/source_classification.py','storage/android_source_scope.py',
+           'android_materials/android_source_scope.py','android_materials/paths.py',
+           'android_materials/jvm_package.py')
     return digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in paths})
 
 

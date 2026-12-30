@@ -64,6 +64,7 @@ class CoverageStore(
         self.macho_compression = macho_compression
         self.macho_compression_observer = macho_compression_observer
         self._mutation_lock = threading.RLock()
+        self._android_receipt_lock = threading.RLock()
         from ioscoverage.lifecycle.reader_gate import RuntimeReaderGate
         self.reader_gate = RuntimeReaderGate()
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,22 +93,22 @@ class CoverageStore(
     ) -> Iterator[None]:
         """Serializes maintenance, cancelling only before the guard is acquired."""
 
-        acquired = False
+        acquired = []
         try:
-            if cancellation_event is None:
-                self._mutation_lock.acquire()
-                acquired = True
-            else:
-                while not acquired:
-                    if cancellation_event.is_set():
-                        raise CoverageStoreMaintenanceCancelled()
-                    acquired = self._mutation_lock.acquire(timeout=0.1)
-                if cancellation_event.is_set():
+            for lock in (self._android_receipt_lock, self._mutation_lock):
+                if cancellation_event is None:
+                    lock.acquire()
+                else:
+                    while not lock.acquire(timeout=0.1):
+                        if cancellation_event.is_set():
+                            raise CoverageStoreMaintenanceCancelled()
+                acquired.append(lock)
+                if cancellation_event is not None and cancellation_event.is_set():
                     raise CoverageStoreMaintenanceCancelled()
             yield
         finally:
-            if acquired:
-                self._mutation_lock.release()
+            for lock in reversed(acquired):
+                lock.release()
 
     def project_definition(self, project: object):
         """Returns one trusted registered project as a stable storage error."""

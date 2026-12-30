@@ -172,21 +172,26 @@ def head_context(root, cycle_id, reference, *, project, git_sha, variant=None, r
     return document
 
 
-def register_context(root, manifest, definition, bundle_path, *, database_path=None):
-    """Normalize a validated new bundle at the existing trusted receipt boundary."""
-    from zipfile import ZipFile
-    from .android_bundle import document as parse_document
+def receipt_context(manifest, definition, chain, classes, index, scope, read):
+    """First registration only. Use the checked archive while it is open."""
     from .common import CoverageStoreError
+    from .android_build_proof import validate_producer
     from ioscoverage.analysis.android.measurability import create
-    with ZipFile(bundle_path) as bundle:
-        if 'source-scope.json' not in bundle.namelist():
-            raise CoverageStoreError('android_source_scope_required',
-                'Upgrade Android build tools and prepare a new Build with source-scope evidence')
-        scope = parse_document(bundle.read('source-scope.json'))
-        index = parse_document(bundle.read('source-index.json'))
-    document = create(project=definition.project, git_sha=manifest['git_sha'], variant=manifest['variant'],
-        rules=definition.coverage_classification, scope=scope, source_index=index,
-        manifest_sha256=identity(manifest))
+    if scope is None:
+        raise CoverageStoreError('android_source_scope_required',
+            'Upgrade Android build tools and prepare a new Build with source-scope evidence')
+    try:
+        if type(scope['schema_version']) is not int or scope['schema_version'] != 1:
+            raise ValueError('unsupported scope version')
+        validate_producer(chain, classes, index, read)
+        return create(project=definition.project, git_sha=manifest['git_sha'], variant=manifest['variant'],
+            rules=definition.coverage_classification, scope=scope, source_index=index,
+            manifest_sha256=identity(manifest))
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
+        raise CoverageStoreError('invalid_android_source_scope', 'Invalid Android producer or source scope') from error
+
+
+def register_context(root, manifest, definition, document, *, database_path=None):
     reference = publish_context(root, manifest['cycle_id'], document, evidence_database=database_path)
     bind_build(root, manifest['cycle_id'], manifest['build_id'], definition.coverage_classification,
                reference, database_path=database_path)

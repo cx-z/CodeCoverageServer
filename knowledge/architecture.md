@@ -104,3 +104,9 @@ lock; tool execution has a server-owned eight-slot budget.
 `cli/analysis_configuration.py` binds diagnostic runtime/registry identity to the administrator deployment JSON before constructing the pure analysis configuration. The analysis layer does not load service configuration or HTTP state. Linux systemd templates and operator boundaries are documented in `docs/platform_deployment.md`.
 
 Optional memory observation is composed after dependency preparation and before startup cleanup; it owns no business lease or termination decision. Its independent monitoring catalog is never part of coverage evidence. See [memory](modules/memory.md).
+
+The Android material package is a pinned standard-library dependency with no
+imports from storage, service, SDK, worker or vendor tooling. It takes narrow
+repository operations from its caller. Service receipt passes trusted fixed Git.
+The build kit independently verifies its frozen checkout. Tool maintenance and
+offline classification reindexing belong to the provider.

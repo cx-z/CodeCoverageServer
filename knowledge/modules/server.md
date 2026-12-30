@@ -180,3 +180,9 @@ adapter. No packaging execution/API is added. See [deployment](../../docs/platfo
 ## Memory observation
 
 The optional strict deployment section and server-owned collector lifecycle are documented in [memory](memory.md). `/admin/memory/` and `/api/v1/admin/memory` require an administrator Web Session, including downloads and same-origin diagnostic writes; anonymous report access and operator compatibility do not apply.
+
+`http/routes/source_scope.py` accepts packaging/operator-only fixed scope JSON
+at `POST /api/v1/cycles/<id>/source-scope`; Run credentials are rejected. Strict
+bounded JSON precedes storage validation. Capabilities advertises the independent
+`source_scope_contract` version; model-only intake never starts Gradle or analysis.
+[Protocol](../../docs/android_measurability.md).

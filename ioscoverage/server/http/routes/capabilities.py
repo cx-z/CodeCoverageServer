@@ -17,6 +17,7 @@ class CapabilityRoutesMixin:
                 "ios": {"coverage_engine": "llvm", "build_schema": 1, "run_schema": 1, "analysis": True},
                 "android": {"coverage_engine": "jacoco", "build_schema": 2, "run_schema": 2,
                             "analysis": android_analysis, "registration": True,
+                            "source_scope_contract": "android-source-scope/1",
                             "run_aggregation_contract": "android-run-aggregation/1"},
             },
         })

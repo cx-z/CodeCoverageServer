@@ -108,7 +108,7 @@ class AndroidP1Tests(unittest.TestCase):
     def manifest(self):
         return dict(schema_version=2, platform="android", coverage_engine="jacoco", build_id=self.build_id, cycle_id=self.cycle["id"], git_sha=self.sha, target_sha_at_build=self.sha, merge_base_sha=self.sha, application_id="com.example.app", variant="primaryDebug", version_name="1.0", version_code=1, jacoco_version="0.8.16", process_scope="main", scope_policy="all-packaged-v1", toolchain=dict(agp="8.10.1", gradle="8.13", kotlin="1.8.10", jdk="21"), artifacts={})
 
-    def artifacts(self, manifest, mutate=None):
+    def artifacts(self, manifest, mutate=None, *, legacy=False):
         source = (self.repo / "A.java").read_bytes()
         sources = dict(schema_version=1, roots=[dict(source_root_id="main", kind="main", commit=self.sha, gitlink_path=None)], files=[dict(source_root_id="main", path="A.java", archive_path="sources/A.java", sha256=hashlib.sha256(source).hexdigest(), module_id=":app")])
         # A genuine compiler output; no mocked class validator on the success path.
@@ -118,6 +118,20 @@ class AndroidP1Tests(unittest.TestCase):
         classes = dict(schema_version=1, classes=[dict(name="A", archive_path="classes/A.class", sha256=sha, compiler_path="compiler/A.class", compiler_sha256=sha, module_id=":app", source_root_id="main", source_path="A.java", source_status="bound", class_id=str(jacoco_class_id(raw_class)), probe_count=2)])
         chain = dict(schema_version=1, build_id=self.build_id, variant="primaryDebug", modules=[":app"], source_before_sha256=hashlib.sha256(encoded(sources)).hexdigest(), source_after_sha256=hashlib.sha256(encoded(sources)).hexdigest(), transforms={}, dex_generated=[], instrumentation_exclusions={})
         bundle = {"source-index.json": encoded(sources), "class-index.json": encoded(classes), "build-chain.json": encoded(chain), "sources/A.java": source, "classes/A.class": raw_class, "compiler/A.class": raw_class}
+        if not legacy:
+            scope = dict(format='android-source-scope/1', schema_version=1, git_sha=self.sha,
+                app_module=':app', variant=manifest['variant'], application_id=manifest['application_id'], toolchain=manifest['toolchain'],
+                exporter=dict(init_sha256='1'*64, normalizer_sha256='2'*64), app_inputs_complete=True, limitations=[],
+                roots=[dict(source_root_id='main',kind='main',commit=self.sha)],
+                components=[dict(module_id=':app',source_root_id='main',commit=self.sha,name=manifest['variant'],
+                    variant=manifest['variant'],role='app_source',source_sets=[dict(name='effective-java',roots=['A.java'])],
+                    files=[dict(path='A.java',sha256=sources['files'][0]['sha256'])])],
+                compiler_inputs=[{k:s[k] for k in ('source_root_id','module_id','path','sha256')} for s in sources['files']])
+            bundle['source-scope.json'] = encoded(scope)
+            chain.update(schema_version=3, source_scope_sha256=hashlib.sha256(bundle['source-scope.json']).hexdigest(),
+                pipeline=dict(toolchain=manifest['toolchain'],plugins=[dict(type='Fixture',filename=None,sha256=None)],artifacts=[],
+                    modules=[dict(module_id=':app',namespace=None,variant=manifest['variant'],source_root_id='main',commit=self.sha)]))
+            bundle['build-chain.json'] = encoded(chain)
         identity = {k:v for k,v in manifest.items() if k not in {"scope_policy", "toolchain", "artifacts"}}
         apk = {"assets/coverage/build.json": encoded(identity), "AndroidManifest.xml": binary_manifest(), "classes.dex": dex_fixture(jacoco_class_id(raw_class))}
         if mutate:
@@ -393,6 +407,13 @@ class AndroidP1Tests(unittest.TestCase):
             bundle["class-index.json"] = encoded(classes)
             chain = json.loads(bundle["build-chain.json"])
             chain["source_before_sha256"] = chain["source_after_sha256"] = hashlib.sha256(bundle["source-index.json"]).hexdigest()
+            chain['pipeline']['modules'][0].update(source_root_id='embedded',commit=child_sha)
+            scope = json.loads(bundle['source-scope.json'])
+            scope['roots'].append(dict(source_root_id='embedded',kind='embedded',commit=child_sha))
+            scope['components'][0].update(source_root_id='embedded',commit=child_sha)
+            scope['compiler_inputs'][0]['source_root_id'] = 'embedded'
+            bundle['source-scope.json'] = encoded(scope)
+            chain['source_scope_sha256'] = hashlib.sha256(bundle['source-scope.json']).hexdigest()
             bundle["build-chain.json"] = encoded(chain)
         manifest = self.manifest()
         with self.assertRaises(CoverageStoreError):

@@ -79,6 +79,8 @@ def load(store,cycle_id,reference, *, validated_graphs=None, line_coordinates=No
     from .android_fixed_contract import resolve as resolve_fixed
     fixed = resolve_fixed(store,directory,inputs,complete['outputs'],validated_graphs=validated_graphs)
     index = json.loads((fixed['directory']/'source-index.json').read_bytes())
+    from .android_measurability import validate_result
+    context = validate_result(store, directory, inputs, index)
     if 'independent_format' in inputs or 'intermediate_storage' in inputs:
         validate_snapshots(index,fixed['outputs'])
     roots = {r['source_root_id'] for r in index['roots'] if r['kind'] == 'main'}
@@ -109,5 +111,6 @@ def load(store,cycle_id,reference, *, validated_graphs=None, line_coordinates=No
     if line_coordinates is not None:
         main = {key:row for key,row in main.items() if key in line_coordinates}
     return dict(build_id=build_id,input_set_sha256=sha,inputs=inputs,
-        payload=dict(coverage_engine='jacoco',lines=main,source_bindings=bindings,compiled_exclusions=compiled),
+        payload=dict(coverage_engine='jacoco',lines=main,source_bindings=bindings,compiled_exclusions=compiled,
+                     measurability=context),
         export_sha256=export_sha,updated_at=updated_at)

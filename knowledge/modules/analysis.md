@@ -308,3 +308,15 @@ ownership retain their existing owners.
 ## Memory side channel
 
 The scheduler passes the actually claimed generation/round through a context-local observation boundary. Each real process creation registers its existing attempt/PGID with the optional monitor; only the original owner confirms group termination. Explicit iOS, Android independent/formal, and tool spans leave command/coverage output fields unchanged. Android analyzer source spans still participate in the original policy_sources identity and may create fresh fixed/raw/formal objects. Details: [memory](memory.md).
+
+## Android measurability
+
+`analysis/android/measurability.py` is the single file/line classifier used by
+formal diff, full Build source, strict/mapped MR and diff-only. It combines narrow
+file facts, fixed source-scope component evidence and startup-frozen project roles;
+App roots/actual inputs and measured instructions veto exclusions. Missing scope
+is explicit unproven authority, while damaged required context rejects. Context
+policy/config/scope identity participates in engine/results and MR cache keys.
+`analysis/android/inputs.py` owns the normal/migration independent identity recipe.
+Only offline operations import the one-time raw/fixed reuse adapter.
+[Contract and migration](../../docs/android_measurability.md).

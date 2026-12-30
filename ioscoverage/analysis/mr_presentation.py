@@ -144,12 +144,26 @@ def exclude_snapshot_non_executable(snapshot, source_loader, *, mark_evidence=Fa
 class MergeRequestPresentation:
     """Owns one request's fixed Git sources, line maps and per-Build LLVM evidence."""
 
-    def __init__(self, repository, definition, coverage_store, line_state=None):
+    def __init__(self, repository, definition, coverage_store, line_state=None, *, classification=None):
         """Uses only the registry-selected repository and existing immutable store."""
 
         self.repository, self.definition, self.coverage_store = repository, definition, coverage_store
         self.line_state = line_state
+        from ioscoverage.analysis.android.measurability import Classifier
+        self.classifier = Classifier(classification) if getattr(definition, 'platform', None) == 'android' else None
         self._fixed_diffs = {}
+
+    def _source(self, sha, path):
+        """Keep Android scope/compiler identity on exact fixed-blob bytes."""
+        if self.classifier is not None and hasattr(self.repository,'source_bytes'):
+            return self.repository.source_bytes(sha,path).decode('utf-8')
+        return self.repository.source(sha,path)
+
+    def _compact_digest(self, source):
+        """Retain existing text-mode compact anchors without relaxing byte equality."""
+        if self.classifier is not None:
+            source=source.replace('\r\n','\n').replace('\r','\n')
+        return source_digest(source)
 
     def android_raw_coordinates(self, cycle_id, diff, build_ids):
         """Bound raw residency by full fixed-Git mappings, before loading any raw.
@@ -166,9 +180,9 @@ class MergeRequestPresentation:
             return coordinates
         try:
             current_diff = self._diff(diff['base_sha'], diff['head_sha'])
-            current = [(change, self.repository.source(diff['head_sha'], change.new_path))
+            current = [(change, self._source(diff['head_sha'], change.new_path))
                        for change in current_diff if change.new_path and not change.binary
-                       and change.changed_new_lines and not is_non_instrumented_file(change.new_path)]
+                       and change.changed_new_lines]
         except LOCAL_ERRORS:
             return coordinates
         for build_id in build_ids:
@@ -177,7 +191,7 @@ class MergeRequestPresentation:
                 if build['cycle_id'] != cycle_id or build['artifact_state'] != 'ready':
                     continue
                 entry = dict(build=build, target_sha=diff['head_sha'],
-                    source=lambda path, sha=build['git_sha']: self.repository.source(sha, path),
+                    source=lambda path, sha=build['git_sha']: self._source(sha, path),
                     diff=self._diff(build['git_sha'], diff['head_sha']))
                 needed = set()
                 for change, source in current:
@@ -241,7 +255,7 @@ class MergeRequestPresentation:
                         source_bindings=item['payload'].get('source_bindings',{}),current_bindings=current_bindings,
                         binding_required=binding_required, scope=build_scope,
                         current_build=current_build,
-                        source=lambda path,sha=build['git_sha']:self.repository.source(sha,path),
+                        source=lambda path,sha=build['git_sha']:self._source(sha,path),
                         target_sha=diff['head_sha'],diff=self._diff(build['git_sha'],diff['head_sha'])))
                     continue
                 identity = inputs.get("build", {})
@@ -267,7 +281,7 @@ class MergeRequestPresentation:
                 build = self.coverage_store.get_build(published["build_id"])
                 if build["cycle_id"] != cycle_id or build["artifact_state"] != "ready":
                     raise ValueError("published evidence ownership")
-                prepared.append({"build": build, "source": lambda path, sha=build["git_sha"]: self.repository.source(sha, path),
+                prepared.append({"build": build, "source": lambda path, sha=build["git_sha"]: self._source(sha, path),
                     "evidence_identity": published.get('evidence_identity'),
                     "compiled_exclusions": published.get('compiled_exclusions',{}),
                     "source_bindings": published.get('source_bindings',{}),
@@ -288,11 +302,13 @@ class MergeRequestPresentation:
             path = changed.new_path
             lines = []
             try:
-                current = self.repository.source(diff["head_sha"], path)
+                current = self._source(diff['head_sha'],path)
                 current_lines = current.splitlines()
                 non_instrumented = is_non_instrumented_file(path)
-                excluded = non_executable_lines(path, current)
-                decisions = [] if non_instrumented else [
+                role_fact = self.classifier.file_fact(path, current) if self.classifier is not None else None
+                excluded = (self.classifier.excluded_lines(path, current) if self.classifier is not None else
+                            non_executable_lines(path, current))
+                decisions = [] if non_instrumented and self.classifier is None else [
                     self._file_evidence(path, current, entry) for entry in (*prepared, *retained)]
                 for mapped in decisions:
                     if mapped is not None and "coverage" in mapped:
@@ -309,10 +325,12 @@ class MergeRequestPresentation:
                         continue
                     options = self._line_options(number, decisions)
                     exclusion = "non_instrumented_file_type" if non_instrumented else excluded.get(number)
-                    if (exclusion and PurePosixPath(path).suffix in JVM_SUFFIXES and
+                    if (exclusion and (self.classifier is not None or PurePosixPath(path).suffix in JVM_SUFFIXES) and
                             any(confirmed_fact(option) in ("covered", "partial", "measured") for option in options)):
                         exclusion = None
                     decision = decide_line(options, exclusion)
+                    if role_fact is not None and exclusion and decision['state'] == 'not_measurable':
+                        decision['proof_kind'] = role_fact['proof_kind']
                     if self.line_state is not None and not exclusion:
                         for mapped, option in zip(decisions, options):
                             self._record_fact(number, mapped, option)
@@ -348,7 +366,7 @@ class MergeRequestPresentation:
             except LOCAL_ERRORS:
                 self.retryable = True
         for sha, entry in entries.items():
-            entry["source"] = lambda path, sha=sha: self.repository.source(sha, path)
+            entry["source"] = lambda path, sha=sha: self._source(sha, path)
         return list(entries.values())
 
     def _record_fact(self, number, mapped, option):
@@ -399,7 +417,7 @@ class MergeRequestPresentation:
             mapped = {**entry, "path": historical_path, "current_path": path, "exact_source": old == current,
                       "old": old.splitlines(), "mapping": valid, "ambiguous": ambiguous}
             if self.line_state is not None:
-                mapped["digest"] = source_digest(old)
+                mapped["digest"] = self._compact_digest(old)
             if "retained" in entry:
                 expected = entry["current_bindings"].get(path)
                 rows = {}

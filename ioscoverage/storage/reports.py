@@ -456,6 +456,8 @@ class CoverageReportStore:
                     evidence_identity = dict(input_set_sha256=cycle_input_sha,
                         export_sha256=completion['outputs']['line-evidence.json']['sha256'])
                 index = self._load_json(fixed_directory / 'source-index.json')
+                from .android_measurability import validate_result
+                scope_context = validate_result(self, cycle_dir, inputs, index)
                 bindings = main_source_bindings(index)
                 compiled = {}
                 if 'source-classification.json' in completion['outputs']:
@@ -465,7 +467,7 @@ class CoverageReportStore:
                         if path in bindings and bindings[path]['source_root_id'] == root:
                             compiled[path,number] = reason
                 result['android_evidence'] = dict(source_bindings=bindings,
-                    compiled_exclusions=compiled,evidence_identity=evidence_identity)
+                    compiled_exclusions=compiled,evidence_identity=evidence_identity,measurability=scope_context)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 raise CoverageReportError('report_result_invalid', 'Android report evidence is invalid') from error
         return result
@@ -517,6 +519,7 @@ class CoverageReportStore:
                 "source_text": item.get("source_text"),
                 "source_text_sha256": item.get("source_text_sha256"),
                 "state": item.get("state"), "reason": item.get("reason"),
+                **({'proof_kind':item['proof_kind']} if item.get('proof_kind') is not None else {}),
                 "coverage_source": (("mixed" if (item.get('instruction_evidence') or {}).get('covered',0) > 0 else "historical_inheritance")
                                     if (item.get('instruction_evidence') or {}).get('historical_evidence') else "current_build") if item.get("state") == "covered" else "none",
                 "coverage_engine": "jacoco", "regions": [],

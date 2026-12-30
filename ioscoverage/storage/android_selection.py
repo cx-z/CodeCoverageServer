@@ -105,6 +105,8 @@ def validate(item, root, *, validated_graphs=None):
     if fixed != item['fixed']:
         raise ValueError('independent fixed dependency changed')
     index = json.loads((fixed['directory']/'source-index.json').read_bytes())
+    from .android_measurability import validate_result
+    validate_result(CoverageReportStore(root,None),directory,item['inputs'],index)
     if item['inputs'].get('independent_format') == FORMAT:
         validate_snapshots(index,fixed['outputs'])
     # Equal sidecar bytes alone cannot prove source ownership. Use the reader's

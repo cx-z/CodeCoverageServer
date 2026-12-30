@@ -20,6 +20,20 @@ from ioscoverage.storage.common import *
 
 
 @contextmanager
+def readonly_database(database_path: Path):
+    """Forbid SQL writes while permitting SQLite's WAL coordination sidecars.
+
+    Opening a checkpointed WAL database with mode=ro can fail on macOS when its
+    last writer removed -shm. mode=rw does not create a missing database; query_only
+    prevents application writes and retains normal snapshot/backup locking.
+    """
+    with closing(sqlite3.connect(Path(database_path).resolve().as_uri()+'?mode=rw',uri=True)) as connection:
+        connection.row_factory=sqlite3.Row
+        connection.execute('PRAGMA query_only=ON')
+        yield connection
+
+
+@contextmanager
 def sqlite_write_lock(database_path: Path) -> Iterator[None]:
     """Orders a filesystem publication with write transactions on the runtime database."""
 

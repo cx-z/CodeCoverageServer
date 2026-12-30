@@ -7,7 +7,7 @@ NON_INSTRUMENTED_SUFFIXES = frozenset({
     '.md', '.pbxproj', '.strings', '.stringsdict', '.xcstrings',
     '.plist', '.json', '.xcconfig', '.entitlements', '.xcprivacy',
     '.xib', '.storyboard', '.xcscheme', '.xcworkspacedata', '.xcsettings', '.xctestplan', '.xcfilelist',
-    '.txt', '.csv', '.tsv', '.xml', '.yaml', '.yml', '.toml', '.ini',
+    '.txt', '.text', '.csv', '.tsv', '.xml', '.yaml', '.yml', '.toml', '.ini',
     '.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.avif', '.bmp', '.tif', '.tiff', '.ico', '.icns',
     '.svg', '.pdf', '.html', '.htm', '.css', '.rtf', '.ktx', '.ktx2', '.pvr', '.astc', '.car', '.ttf', '.otf', '.ttc', '.woff', '.woff2',
     '.mp3', '.m4a', '.aac', '.wav', '.aiff', '.caf', '.flac', '.ogg',
@@ -17,9 +17,10 @@ NON_INSTRUMENTED_NAMES = frozenset({'Podfile', 'Podfile.lock', 'Package.resolved
                                         'build.gradle', 'settings.gradle', 'build.gradle.kts', 'settings.gradle.kts',
                                         'gradle.properties', 'gradle-wrapper.properties',
                                         '.gitignore', '.gitattributes', '.gitmodules', '.xccurrentversion'})
+LICENSE_NAMES = frozenset({'LICENSE', 'LICENCE', 'COPYING', 'NOTICE', 'COPYRIGHT', 'UNLICENSE'})
 
 
-def is_non_instrumented_file(path):
+def file_fact(path):
     """Recognizes configuration, localization, interface and media/resource data.
 
     Asset-catalog manifests are JSON. Binary diffs have no changed source lines.
@@ -30,4 +31,11 @@ def is_non_instrumented_file(path):
     path = PurePosixPath(path)
     model_contents = path.name == 'contents' and any(
         part.endswith(('.xcdatamodel', '.xcmappingmodel')) for part in path.parts[:-1])
-    return model_contents or path.suffix.lower() in NON_INSTRUMENTED_SUFFIXES or path.name in NON_INSTRUMENTED_NAMES
+    if model_contents or path.suffix.lower() in NON_INSTRUMENTED_SUFFIXES or path.name in NON_INSTRUMENTED_NAMES or path.name.upper() in LICENSE_NAMES:
+        return dict(reason='non_instrumented_file_type', proof_kind='file_rule')
+    return None
+
+
+def is_non_instrumented_file(path):
+    """Compatibility predicate delegates to the single reason-bearing file policy."""
+    return file_fact(path) is not None

@@ -52,7 +52,7 @@ def line(row):
     """Keeps classification independent from partial/manual subsets and source availability."""
     source=row.get('source_text')
     clipped=source.encode()[:4096].decode('utf-8','ignore') if isinstance(source,str) else None
-    result=pick(row,('new_line_number','state','reason','coverage_source','coverage_engine','source_text_sha256',
+    result=pick(row,('new_line_number','state','reason','proof_kind','coverage_source','coverage_engine','source_text_sha256',
                      'partially_covered','can_mark_unreachable'))
     result.update(source_text=clipped,source_status='unavailable' if source is None else 'truncated' if clipped!=source else 'available',
                   annotation_id=row.get('marked_unreachable'),marked_unreachable=bool(row.get('marked_unreachable')),

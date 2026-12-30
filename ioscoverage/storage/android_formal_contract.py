@@ -39,6 +39,8 @@ def validate_outputs(inputs, outputs):
     validate_intermediates(inputs, outputs)
     required = set(RAW_OUTPUTS - {'line-evidence.json'}) | {
         'commands.json','cumulative-line-coverage.json'}
+    if 'measurability' in inputs:
+        required.add('measurability.json')
     compact = inputs['formal_format'] in DELTA_FORMATS
     android_source_projection.validate_outputs(inputs,outputs,supported=compact)
     if compact:
@@ -120,6 +122,8 @@ def resolve(store, inputs, *, full=True, validated_graphs=None):
     fixed = resolve_fixed(store,directory,actual,outputs,validated_graphs=validated_graphs)
     fixed_directory = fixed['directory']
     fixed_outputs = fixed['outputs']
+    from .android_measurability import validate_result
+    validate_result(store, directory, actual, store._load_json(fixed_directory/'source-index.json'))
     if full:
         store._validate_result_directory(directory,'complete.json','cycle_input_set_sha256',sha)
         validate_snapshots(store._load_json(fixed_directory/'source-index.json'),fixed_outputs)

@@ -25,6 +25,8 @@ class MachOCompressionPipelineTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             paths, cid, bid = create_workspace(Path(directory))
+            configuration=Path(directory)/'deployment.json'
+            configuration.write_text(json.dumps(dict(schema_version=2,runtime_root=str(paths.root),enabled_platforms=['ios'])))
             maintenance = MachOCompressionMaintenance(paths)
             facts = []
             for mode in ('plain', 'compressed', 'restored'):
@@ -34,7 +36,7 @@ class MachOCompressionPipelineTests(unittest.TestCase):
                 shutil.rmtree(paths.analysis_dir)
                 environment = dict(os.environ, PYTHONHASHSEED='0')
                 result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[2]/'analyze_cycle_latest.py'),
-                    '--runtime-root',str(paths.root),'--cycle-id',cid],capture_output=True,text=True,env=environment)
+                    '--runtime-root',str(paths.root),'--config',str(configuration),'--cycle-id',cid],capture_output=True,text=True,env=environment)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 self.assertFalse(json.loads(result.stdout)['idempotent_replay'])
                 content = {}
@@ -62,11 +64,13 @@ class MachOCompressionPipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             paths, cid, bid = create_workspace(root)
+            configuration=root/'deployment.json'
+            configuration.write_text(json.dumps(dict(schema_version=2,runtime_root=str(paths.root),enabled_platforms=['ios'])))
             binary = paths.data_dir/'cycles'/cid/'builds'/bid/'artifacts/main_executable.bin'
             expected = hashlib.sha256(binary.read_bytes()).hexdigest()
             self.assertEqual(MachOCompressionMaintenance(paths).run(cid,bid,apply=True)['status'],'compressed')
             command = [sys.executable,str(Path(__file__).resolve().parents[2]/'analyze_cycle_latest.py'),
-                       '--runtime-root',str(paths.root),'--cycle-id',cid]
+                       '--runtime-root',str(paths.root),'--config',str(configuration),'--cycle-id',cid]
             def analyze():
                 completed = subprocess.run(command,capture_output=True,text=True)
                 self.assertEqual(completed.returncode,0,completed.stdout+completed.stderr)

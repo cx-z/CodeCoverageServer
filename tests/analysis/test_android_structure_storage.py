@@ -340,6 +340,11 @@ class AndroidStructureStorageTests(unittest.TestCase):
         config = AnalysisConfiguration(self.root/'instance/db', data, self.root/'analysis/single-build')
         config.database_path.parent.mkdir(parents=True, exist_ok=True)
         sqlite3.connect(config.database_path).close()
+        from ioscoverage.analysis.android.measurability import create
+        from ioscoverage.storage.android_measurability import publish_context, bind_build
+        context = create(project='fixture',git_sha=manifest['git_sha'],variant=manifest['variant'],manifest_sha256=identity(manifest))
+        context_reference = publish_context(self.root/'analysis',cycle,context)
+        bind_build(self.root/'analysis',cycle,build_id,(),context_reference)
         analyzer = AndroidCycleAnalyzer(config)
         snapshot = dict(cycle=dict(id=cycle,head_sha=manifest['git_sha'],project='fixture'), builds=[build],runs=[run])
         def helper(runner, label, arguments, **kwargs):
@@ -645,7 +650,7 @@ class AndroidStructureStorageTests(unittest.TestCase):
 
         projected = reader(result)
         file = projected._load_latest(cycle)['summary']['build_source_files'][0]
-        with patch('ioscoverage.analysis.android.build_sources.non_executable_lines',
+        with patch('ioscoverage.analysis.android.measurability.non_executable_lines',
                    side_effect=AssertionError('detail reran the classifier')):
             wanted = projected.get_file(cycle, file['file_id'])
         self.assertEqual(wanted['lines'][0]['instruction_evidence']['covered'], 1)

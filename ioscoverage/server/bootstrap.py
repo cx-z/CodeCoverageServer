@@ -89,6 +89,8 @@ def create_server(
         raise ValueError("ios_macho_compression requires enabled iOS")
     artifact_validator = prepare_platform_dependencies(
         runtime_paths, enabled_platforms, developer_dir, strict_platform_dependencies)
+    from ioscoverage.storage.android_measurability import validate_active_contexts
+    validate_active_contexts(runtime_paths, project_registry)
     runtime_paths.prepare_directories()
     retained_evidence_store = RetainedBuildEvidenceStore(runtime_paths.analysis_dir)
     from ioscoverage.integrations.macho_compression import MachOCompression
@@ -246,6 +248,8 @@ def main() -> None:
         registry = ProjectRegistry.load(paths.projects_file)
         deployment.validate_registry(registry)
         prepare_platform_dependencies(paths, deployment.enabled_platforms, strict=deployment.schema_version == 2)
+        from ioscoverage.storage.android_measurability import validate_active_contexts
+        validate_active_contexts(paths,registry)
     except (ServerDeploymentConfigurationError, RuntimeConfigurationError, ProjectRegistryError,
             ArtifactValidationError, ValueError) as error:
         raise SystemExit(getattr(error, "message", str(error)))

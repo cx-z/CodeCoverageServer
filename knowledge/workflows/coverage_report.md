@@ -276,3 +276,10 @@ must also present the archive's identity and cannot receive a summary in place
 of a stale file response.
 
 The optional memory side channel observes cold owners, slot waits, evidence/projection/serialization and cache publication, while distinguishing hot hits and shared-Future waits. These are intervals on the shared main-process curve, never independent per-request RSS. It preserves the existing Future/two-slot/cache owners. See [memory](../modules/memory.md).
+
+Android file-level reasons now come from the common measurability classifier:
+file_rule, component_model or project_declaration proofs remain distinct from
+compiler exclusions. Scope/config/program changes issue new result and MR
+identities; issued snapshots remain frozen. Current Build compiler exclusions
+retain exact-source gates, measured/partial rows veto gray, and missing-hit
+behavior is unchanged. [Classification](../../docs/android_measurability.md).

@@ -93,11 +93,13 @@ def validate_bundle(paths, manifest, repository, budget):
             invalid()
         pipeline_fields = {"schema_version", "build_id", "variant", "modules", "source_before_sha256", "source_after_sha256", "transforms", "dex_generated", "instrumentation_exclusions"}
         version = pipeline.get("schema_version")
-        if version == 2:
+        if version in (2, 3):
             pipeline_fields.add("pipeline")
-        if set(pipeline) != pipeline_fields or type(version) is not int or version not in (1,2) or pipeline["build_id"] != manifest["build_id"] or pipeline["variant"] != manifest["variant"]:
+        if version == 3:
+            pipeline_fields.add('source_scope_sha256')
+        if set(pipeline) != pipeline_fields or type(version) is not int or version not in (1,2,3) or pipeline["build_id"] != manifest["build_id"] or pipeline["variant"] != manifest["variant"]:
             invalid()
-        if version == 2:
+        if version in (2, 3):
             proof = pipeline["pipeline"]
             if set(proof) != {"toolchain","plugins","artifacts","modules"} or proof["toolchain"] != manifest["toolchain"] or not isinstance(proof["plugins"],list) or not proof["plugins"] or not isinstance(proof["artifacts"],list) or not isinstance(proof['modules'],list):
                 invalid()
@@ -136,7 +138,7 @@ def validate_bundle(paths, manifest, repository, budget):
                     invalid()
             roots[root["source_root_id"]] = root
         project_modules = {}
-        if version == 2:
+        if version in (2, 3):
             for module in pipeline['pipeline']['modules']:
                 fields = {'module_id','namespace','variant','source_root_id','commit'}
                 if 'kind' in module:
@@ -162,13 +164,22 @@ def validate_bundle(paths, manifest, repository, budget):
                         invalid()
             if root["kind"] == "generated":
                 parent = roots[root["parent_source_root_id"]]
-                if version != 2 or parent["kind"] == "generated" or root["commit"] != parent["commit"] or root["gitlink_path"] is not None:
+                if version not in (2, 3) or parent["kind"] == "generated" or root["commit"] != parent["commit"] or root["gitlink_path"] is not None:
                     invalid()
                 module = project_modules[root['generation']['module_id']]
                 if module['source_root_id'] != root['parent_source_root_id']:
                     invalid()
         files = {}
         expected = {"source-index.json", "class-index.json", "build-chain.json"}
+        if version == 3:
+            from .android_source_scope import validate as validate_scope
+            scope = document(bundle['source-scope.json'])
+            if pipeline['source_scope_sha256'] != digest(bundle['source-scope.json']):
+                invalid()
+            validate_scope(scope, git_sha=manifest['git_sha'], variant=manifest['variant'],
+                           application_id=manifest['application_id'],
+                           toolchain=manifest['toolchain'], repository=repository, source_index=sources)
+            expected.add('source-scope.json')
         for source in sources["files"]:
             if set(source) != {"source_root_id", "path", "archive_path", "sha256", "module_id"}:
                 invalid()
@@ -245,7 +256,7 @@ def validate_bundle(paths, manifest, repository, budget):
                     invalid()
                 if classes['schema_version'] == 2 and project_modules[source['module_id']].get('kind','source') != 'source':
                     invalid()
-            elif item["source_status"] == "generated/no_source" and version == 2:
+            elif item["source_status"] == "generated/no_source" and version in (2, 3):
                 basename = item["name"].rsplit('/',1)[-1].split('$',1)[0]
                 if basename not in ('R','BuildConfig','Manifest') or source_file not in (None,basename+'.java') or item["source_root_id"] is not None or item["source_path"] is not None or not exclusion_reason(item["name"],manifest["toolchain"]["agp"]):
                     invalid()

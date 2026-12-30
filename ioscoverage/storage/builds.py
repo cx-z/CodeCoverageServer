@@ -120,6 +120,13 @@ class BuildStoreMixin:
                     artifact_paths[field_name] = destination
                 if android:
                     validate_bundle(artifact_paths, normalized, self.project_registry.repository(definition.project), max_artifact_bytes)
+                    from .android_measurability import register_context
+                    from .reports import CoverageReportError
+                    try:
+                        register_context(self.data_dir.parent/'analysis', manifest, definition,
+                                         artifact_paths['analysis_bundle'], database_path=self.database_path)
+                    except (ValueError, KeyError, TypeError, CoverageReportError) as error:
+                        raise CoverageStoreError('invalid_android_source_scope', 'Android source scope is invalid or conflicts with App inputs') from error
                     os.chmod(artifact_paths["apk"], 0o600)
                 else:
                     try:

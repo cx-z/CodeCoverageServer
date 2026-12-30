@@ -43,3 +43,10 @@ existing selected-runtime lock, audit-plan and immutable evidence requirements.
 ## Memory operations
 
 `memory_monitor.py` delegates to `cli.memory_monitor`: selected `--config`, read-only status/list/detail and streaming JSON/CSV/offline HTML exports, plus an explicitly expiring local-owner diagnostic for an existing task. It never prepares platform dependencies, creates a missing catalog or obtains the business lock. [Guide](../../docs/memory_monitoring.md).
+
+`migrate_android_measurability.py` is a thin offline plan/apply/verify command.
+The operations package owns legacy evidence conversion and runtime lease; normal
+HTTP/readers/analyzers never import it. Apply backs up consistent DB/config/state,
+publishes new evidence through production writers and switches durable generations;
+verify completes the startup marker. Paired source/reference backup and isolation
+restore are operational prerequisites. [Runbook](../../docs/android_measurability.md).

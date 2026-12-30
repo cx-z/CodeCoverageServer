@@ -27,6 +27,7 @@ from ioscoverage.server.http.routes.probes import ProbeRoutesMixin
 from ioscoverage.server.http.routes.reports import ReportRoutesMixin
 from ioscoverage.server.http.routes.runs import RunRoutesMixin
 from ioscoverage.server.http.routes.mcp_tokens import MCPTokenRoutesMixin
+from ioscoverage.server.http.routes.source_scope import SourceScopeRoutesMixin
 from ioscoverage.server.mcp.transport import MCPTransportMixin
 
 
@@ -44,6 +45,7 @@ class ProbeRequestHandler(
     CapabilityRoutesMixin,
     AccountRoutesMixin,
     MCPTokenRoutesMixin,
+    SourceScopeRoutesMixin,
     MCPTransportMixin,
     CycleRoutesMixin,
     BuildRoutesMixin,
@@ -190,6 +192,11 @@ class ProbeRequestHandler(
 
         self._begin_request()
         path = urlsplit(self.path).path
+        source_scope = re.fullmatch(r'/api/v1/cycles/([^/]+)/source-scope', path)
+        if source_scope:
+            if self._require_machine_scope('packaging') is not None:
+                self._handle_source_scope_post(source_scope.group(1))
+            return
         memory_match = re.fullmatch(r"/api/v1/admin/memory/tasks/([a-zA-Z0-9_-]{1,96})/diagnostic", path)
         if memory_match:
             self._handle_memory(memory_match.group(1), 'diagnostic')

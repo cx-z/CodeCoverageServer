@@ -23,9 +23,11 @@ from ioscoverage.storage.retained_evidence import RetainedBuildEvidenceStore
 
 
 from ioscoverage.storage.cycle_rounds import CycleRoundMixin
+from ioscoverage.storage.source_scopes import SourceScopeStoreMixin
 
 
 class CoverageStore(
+    SourceScopeStoreMixin,
     CycleRoundMixin,
     CycleStoreMixin,
     MCPCatalogMixin,

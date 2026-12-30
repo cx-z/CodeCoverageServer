@@ -8,6 +8,7 @@ from ioscoverage.analysis.android.build_sources import (
     FORMAT, OUTPUT, source_counts, source_detail, source_id, source_summary,
 )
 from ioscoverage.analysis.android.publication import identity
+from ioscoverage.analysis.android.measurability import validate_file_fact
 
 
 def validate_outputs(inputs, outputs, *, supported):
@@ -52,12 +53,12 @@ class SourceProjection:
             if expected_id in seen:
                 raise ValueError('duplicate Android Build source identity')
             seen.add(expected_id)
-            excluded = self._exclusions(entry, expected_id)
+            excluded = self._exclusions(entry, expected_id, classification='measurability' in inputs)
             if any(type(file[state]) is not int or file[state] < 0 for state in
                    ('covered', 'uncovered', 'unknown', 'not_measurable', 'measurable')):
                 raise ValueError('invalid Android Build source summary counters')
             expected = source_counts(entry['line_count'], excluded, file)
-            if expected['unknown'] < 0 or file != source_summary(source, expected):
+            if expected['unknown'] < 0 or file != source_summary(source, expected, classification=entry.get('classification')):
                 raise ValueError('Android Build source summary differs')
             selected = expected_id == file_id
             if full or selected:
@@ -67,12 +68,14 @@ class SourceProjection:
                     self.selected = item
 
     @staticmethod
-    def _exclusions(entry, file_id):
+    def _exclusions(entry, file_id, *, classification=False):
         """Decode strictly ordered, unique coordinates and published reason strings."""
-        if (not isinstance(entry, dict) or set(entry) != {'file_id', 'line_count', 'excluded'}
+        fields = {'file_id', 'line_count', 'excluded'} | ({'classification'} if classification else set())
+        if (not isinstance(entry, dict) or set(entry) != fields
                 or entry['file_id'] != file_id or type(entry['line_count']) is not int
                 or entry['line_count'] < 0 or not isinstance(entry['excluded'], list)):
             raise ValueError('invalid Android Build source projection file')
+        validate_file_fact(entry.get('classification'))
         previous, excluded = 0, {}
         for pair in entry['excluded']:
             if not isinstance(pair, list) or len(pair) != 2:
@@ -103,7 +106,7 @@ class SourceProjection:
         detail = None
         for item in self.checked_files.values():
             source, file, line_count, excluded, measured = item
-            if file != source_summary(source, source_counts(line_count, excluded, measured)):
+            if file != source_summary(source, source_counts(line_count, excluded, measured), classification=file.get('classification')):
                 raise ValueError('Android Build source formal counters differ')
             name = 'source-snapshots/' + source['sha256']
             descriptor = self.raw['fixed_outputs'][name]

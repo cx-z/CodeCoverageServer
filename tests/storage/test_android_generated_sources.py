@@ -30,7 +30,10 @@ class AndroidGeneratedSourceTests(unittest.TestCase):
             bundle['source-index.json'] = p1.encoded(sources)
             bundle['class-index.json'] = p1.encoded(classes)
             chain = json.loads(bundle['build-chain.json'])
-            chain.update(schema_version=2,pipeline=dict(toolchain=fixture.manifest()['toolchain'],plugins=[dict(type='GeneratorFixture',filename=None,sha256=None)],artifacts=[],modules=[dict(module_id=':app',namespace=None,variant='main',source_root_id='main',commit=fixture.sha)]),
+            scope = json.loads(bundle['source-scope.json'])
+            scope['compiler_inputs'][0]['source_root_id'] = 'generated'
+            bundle['source-scope.json'] = p1.encoded(scope)
+            chain.update(schema_version=3,source_scope_sha256=hashlib.sha256(bundle['source-scope.json']).hexdigest(),pipeline=dict(toolchain=fixture.manifest()['toolchain'],plugins=[dict(type='GeneratorFixture',filename=None,sha256=None)],artifacts=[],modules=[dict(module_id=':app',namespace=None,variant='main',source_root_id='main',commit=fixture.sha)]),
                          source_before_sha256=hashlib.sha256(p1.encoded(sources)).hexdigest(),source_after_sha256=hashlib.sha256(p1.encoded(sources)).hexdigest())
             bundle['build-chain.json'] = p1.encoded(chain)
         return mutation

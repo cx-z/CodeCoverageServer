@@ -785,3 +785,18 @@ an exact administrator-authorized pending repair selects its original owner. Suc
 archived replays add `round_lifecycle: archived`, `analysis_available: false`;
 original strict receipt fields retain their meanings. Build/Run GET includes
 round ownership, lifecycle, analysis availability and retirement progress.
+
+## Android source-scope import
+
+`POST /api/v1/cycles/<cycle_id>/source-scope` accepts a strict
+`android-source-scope/1` JSON object (16 MiB maximum) using packaging or operator
+Bearer credentials. Run Token and browser user credentials do not grant write
+authority. Response HTTP 201 is `status:registered`, `context_sha256` and a
+completion size/SHA descriptor. Invalid/conflicting evidence returns
+`invalid_android_source_scope`; concurrent App input change returns
+`source_scope_inputs_changed` and requires retry. Ended rounds reject writes.
+It adds fixed scope evidence only: no Build/Run, head or generation changes.
+The model cannot claim observed compiler inputs; fixed commit, toolchain, allowed
+application ID and same-head Build inputs are verified. Limits, roles, upgrade
+order and migration are in [Android measurability](android_measurability.md).
+Packaging capabilities includes `source_scope_contract: android-source-scope/1`.

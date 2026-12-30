@@ -32,7 +32,7 @@ from ioscoverage.web.pages.report import render_coverage_report_page
 
 
 class RequestMixin:
-    def _read_json_body(self) -> Dict[str, object]:
+    def _read_json_body(self, maximum_bytes=MAX_JSON_BYTES, *, strict=False) -> Dict[str, object]:
         """Reads one small JSON object with an explicit content type and length."""
 
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -41,18 +41,47 @@ class RequestMixin:
         content_length = self._parse_content_length()
         if content_length is None:
             raise CoverageStoreError("content_length_required", "Content-Length is required")
-        if content_length <= 0 or content_length > MAX_JSON_BYTES:
-            raise CoverageStoreError("request_too_large", "JSON request exceeds 64 KiB")
+        if content_length <= 0 or content_length > maximum_bytes:
+            raise CoverageStoreError("request_too_large", "JSON request exceeds endpoint limit")
         body = self.rfile.read(content_length)
         if len(body) != content_length:
             raise CoverageStoreError("incomplete_request", "request body ended early")
-        return self._decode_json_field(body.decode("utf-8"), "request")
-    def _decode_json_field(self, value: str, field_name: str) -> Dict[str, object]:
+        try:
+            value=body.decode('utf-8')
+        except UnicodeError as error:
+            raise CoverageStoreError('invalid_json','request must be valid UTF-8 JSON') from error
+        return self._decode_json_field(value, "request", strict=strict)
+    def _decode_json_field(self, value: str, field_name: str, *, strict=False) -> Dict[str, object]:
         """Decodes one JSON object and rejects arrays or scalar payloads."""
 
         try:
-            payload = json.loads(value)
-        except (TypeError, ValueError, UnicodeError):
+            def pairs(items):
+                result={}
+                for key,item in items:
+                    if key in result: raise ValueError('duplicate JSON key')
+                    result[key]=item
+                return result
+            def integer(text):
+                if len(text)>20: raise ValueError('JSON integer exceeds bound')
+                return int(text)
+            def floating(text):
+                import math
+                number=float(text)
+                if not math.isfinite(number): raise ValueError('nonfinite JSON number')
+                return number
+            def constant(text): raise ValueError('nonfinite JSON constant')
+            payload = json.loads(value, **(dict(object_pairs_hook=pairs,parse_int=integer,
+                parse_float=floating,parse_constant=constant) if strict else {}))
+            if strict:
+                frames=[iter((payload,))]
+                while frames:
+                    try:item=next(frames[-1])
+                    except StopIteration:
+                        frames.pop();continue
+                    if isinstance(item,(dict,list)):
+                        if len(frames)>64: raise ValueError('JSON nesting exceeds bound')
+                        frames.append(iter(item.values() if isinstance(item,dict) else item))
+        except (TypeError, ValueError, UnicodeError, RecursionError):
             raise CoverageStoreError("invalid_json", field_name + " must be valid UTF-8 JSON")
         if not isinstance(payload, dict):
             raise CoverageStoreError("invalid_json", field_name + " must be a JSON object")

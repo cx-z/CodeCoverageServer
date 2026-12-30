@@ -113,6 +113,14 @@ class AndroidCycleAnalyzer:
             repository = self.configuration.project_repository(cycle["project"])
             validate_bundle(artifacts,manifest,repository,2*1024**3)
             bundle = read_archive(artifacts["analysis_bundle"],2*1024**3)
+            from ioscoverage.storage.android_measurability import build_context
+            from .measurability import Classifier
+            registry = getattr(self.configuration,'project_registry',None)
+            rules = registry.require(cycle['project']).coverage_classification if registry is not None else ()
+            scope_context, scope_reference = build_context(self.root, cycle['id'], build['id'],
+                rules, project=cycle['project'], git_sha=manifest['git_sha'],
+                variant=manifest['variant'], manifest_sha256=build['manifest_sha256'])
+            classifier = Classifier(scope_context)
             run_inputs,profiles = [],[]
             for run in sorted(runs,key=lambda r:r["id"]):
                 metadata = json.loads(run["metadata_json"])
@@ -125,19 +133,12 @@ class AndroidCycleAnalyzer:
                     raise ValueError("Run payload changed")
                 profiles.append(str(payload))
                 run_inputs.append({k:run[k] for k in ("id","build_id","cycle_id","metadata_sha256","payload_size","payload_sha256")})
-            inputs = dict(engine=engine,build_id=build["id"],cycle_id=cycle["id"],manifest_sha256=build["manifest_sha256"],
-                          git_sha=manifest["git_sha"],target_sha_at_build=manifest["target_sha_at_build"],merge_base_sha=manifest["merge_base_sha"],runs=run_inputs)
-            from .structure import POLICY
-            inputs['history_policy'] = POLICY
-            inputs['structure_storage'] = FORMAT
+            from .inputs import independent_inputs
+            inputs = independent_inputs(engine=engine,cycle=cycle,manifest=manifest,
+                manifest_sha256=build['manifest_sha256'],runs=run_inputs,measurability=scope_reference)
             inputs['independent'] = independent
-            # Raw identity is computed before adding the formal reference.
-            inputs['independent_format'] = INDEPENDENT_FORMAT
             from ioscoverage.storage import android_raw
-            inputs['raw_storage'] = android_raw.OCCURRENCE_FORMAT
             inputs['intermediate_storage'] = INTERMEDIATE_POLICY
-            from ioscoverage.storage.android_fixed_contract import FORMAT as FIXED_STORAGE
-            inputs['fixed_storage'] = FIXED_STORAGE
             inputs['historical_evidence'] = [{k:e[k] for k in ('build_id','git_sha','input_sha','completion_sha')} for e in historical]
             from ioscoverage.storage.reports import CoverageReportStore
             from ioscoverage.storage.android_formal_contract import (DELTA_FORMAT as FORMAL_FORMAT,
@@ -166,6 +167,8 @@ class AndroidCycleAnalyzer:
                 validate_outputs(inputs,complete['outputs'])
                 from ioscoverage.storage.android_fixed_contract import resolve as resolve_fixed
                 fixed = resolve_fixed(store,final_cycle,inputs,complete['outputs'])
+                from ioscoverage.storage.android_measurability import validate_result
+                validate_result(store,final_cycle,inputs,store._load_json(fixed['directory']/'source-index.json'))
                 validate_snapshots(store._load_json(fixed['directory']/'source-index.json'),fixed['outputs'])
                 sync_result(fixed['directory'])
                 if json.loads((final_cycle/'inputs.json').read_bytes()) != inputs:
@@ -240,6 +243,7 @@ class AndroidCycleAnalyzer:
                 exclusions = verified_lines(classification,json.loads(bundle['source-index.json']))
                 shutil.rmtree(originals)
                 write(staging / "inputs.json",inputs)
+                write(staging / 'measurability.json', scope_context)
                 android_raw.write(staging / "line-evidence.json",inputs,dict(schema_version=1,coverage_engine="jacoco",lines=evidence,
                     instrumentation_exclusions=chain["instrumentation_exclusions"],external_classes=[c["name"] for c in class_index if c["source_status"] != "bound"]))
                 if external_graph is None:
@@ -279,10 +283,10 @@ class AndroidCycleAnalyzer:
                     (raw['fixed_directory']/'engine/class-metadata.tsv').read_text(),chain['instrumentation_exclusions'],repository,manifest['git_sha']) if historical else evidence
                 from ioscoverage.storage.android_formal_evidence import write as write_evidence,OUTPUT
                 write_evidence(staging/OUTPUT,inputs,evidence,formal_evidence)
-                lines,counts,per_file = self._diff(repository,manifest,bundle,formal_evidence,result_sha,exclusions)
+                lines,counts,per_file = self._diff(repository,manifest,bundle,formal_evidence,result_sha,exclusions,classifier=classifier)
                 summary.update(lines=counts,per_file=per_file,
                     changed_line_coverage_percent=(100*counts['covered']/counts['measurable'] if counts['measurable'] else None),
-                    build_source_files=publish_sources(staging,bundle,formal_evidence,exclusions,inputs=inputs))
+                    build_source_files=publish_sources(staging,bundle,formal_evidence,exclusions,inputs=inputs,classifier=classifier))
                 write(staging / "cumulative-line-coverage.json",dict(schema_version=1,coverage_engine="jacoco",lines=lines))
             summary['completed_at'] = datetime.now(timezone.utc).isoformat()
             write(staging / "summary.json",summary)
@@ -392,24 +396,28 @@ class AndroidCycleAnalyzer:
         if path.is_symlink() or path.read_bytes() != encoded(document)+b"\n":
             raise ValueError("stored JSON bytes differ")
 
-    def _diff(self,repository,manifest,bundle,evidence,input_sha,compiled_exclusions=None):
+    def _diff(self,repository,manifest,bundle,evidence,input_sha,compiled_exclusions=None,*,classifier=None):
+        from .measurability import Classifier
+        classifier = classifier if classifier is not None else Classifier()
         status,patch = repository.diff_text(manifest["merge_base_sha"],manifest["git_sha"])
         files = parse_unified_zero_patch(patch,parse_name_status_z(status))
         sources = json.loads(bundle["source-index.json"])
         main_roots = {r["source_root_id"] for r in sources["roots"] if r["kind"] == "main"}
-        compiled = {}
+        compiled, compiled_by_file = {}, {}
         for (root,path,number),reason in (compiled_exclusions or {}).items():
             if root in main_roots:
                 if (path,number) in compiled:
                     raise ValueError('ambiguous main source classification')
                 compiled[path,number] = reason
-        main = {}
+                compiled_by_file.setdefault(path, {})[number] = reason
+        main, measured_by_file = {}, {}
         for item in evidence:
             if item["source_root_id"] in main_roots:
                 key = item["path"],item["line"]
                 if key in main:
                     raise ValueError("ambiguous main source evidence")
                 main[key] = item
+                measured_by_file.setdefault(item['path'], set()).add(item['line'])
         lines,per_file = [],[]
         total = dict(changed_new_side=0,measurable=0,covered=0,uncovered=0,not_measurable=0,unknown=0,deleted_excluded=0,covered_with_inherited_evidence=0)
         for file in files:
@@ -423,8 +431,15 @@ class AndroidCycleAnalyzer:
                     gitlink = repository.gitlink_commit(manifest["git_sha"],path)
                 except Exception:
                     pass
-            text = (["Subproject commit " + gitlink] if gitlink else repository.source(manifest["git_sha"],path).splitlines()) if file.changed_new_lines else []
-            excluded = non_executable_lines(path,'\n'.join(text))
+            source = ("Subproject commit " + gitlink if gitlink else
+                repository.source_bytes(manifest['git_sha'],path).decode('utf-8') if hasattr(repository,'source_bytes') else
+                repository.source(manifest['git_sha'],path)) if file.changed_new_lines else ''
+            text = source.splitlines()
+            # Deletion-only files have no target rows or loaded source. They
+            # contribute deletion counts without making a source-SHA claim.
+            excluded = classifier.excluded_lines(path,source, measured=measured_by_file.get(path, ()),
+                compiled=compiled_by_file.get(path, {})) if file.changed_new_lines else {}
+            file_fact = classifier.file_fact(path,source,measured=bool(measured_by_file.get(path))) if file.changed_new_lines else None
             non_instrumented = is_non_instrumented_file(path)
             for number in file.changed_new_lines:
                 if not 1 <= number <= len(text):
@@ -442,7 +457,10 @@ class AndroidCycleAnalyzer:
                     source_text=text[number-1],source_text_sha256=hashlib.sha256(text[number-1].encode()).hexdigest(),
                     state=state,reason="compiler_proven_history" if item and item.get("historical_evidence") else "all_instructions_hit" if state == "covered" else "missed_instructions" if item else exclusion or "no_measurable_mapping",
                     regions=[],instruction_evidence=item,build_id=manifest["build_id"],input_set_sha256=input_sha,git_sha=manifest["git_sha"]))
+                if state == 'not_measurable' and file_fact is not None:
+                    lines[-1]['proof_kind'] = file_fact['proof_kind']
             per_file.append(dict(repo_relative_path=path,git_status=file.status,**counts))
+            if file_fact is not None: per_file[-1]['classification'] = file_fact
             for key in total:
                 total[key] += counts[key]
         return lines,total,per_file

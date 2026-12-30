@@ -34,7 +34,7 @@ from ioscoverage.storage.analysis_paths import relative_result_path, resolve_res
 
 
 ORCHESTRATION_SCHEMA_VERSION = 1
-ORCHESTRATOR_VERSION = "cycle-latest/10"
+ORCHESTRATOR_VERSION = "cycle-latest/11"
 
 
 class CycleAnalysisOrchestrationError(Exception):

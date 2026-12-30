@@ -250,6 +250,7 @@ class MergeRequestCoverageResolver:
             overlay = attach_marks(base, marks, version, head)
             return {**overlay, "mark_identity": {"version": version, "revision": revision, "evidence": base_id,
                                                   "evidence_input": base_input,
+                                                  "classification": base.get('_classification_reference'),
                                                   "discovery": discovery_id,
                                                   "line_state_references": base.get("_line_state_references")}}
 
@@ -352,6 +353,9 @@ class MergeRequestCoverageResolver:
             if (discovery != expected["discovery"] or references != expected["line_state_references"]
                     or latest is None or latest[0] != expected["evidence"]):
                 raise CoverageReportError("presentation_expired", "The MR view has changed. Refresh and try again")
+            definition = self.gitlab_client.project_registry.require(cycle['project'])
+            if self._classification_reference(definition, cycle_id, view['mr']['diff'], view['report']) != expected.get('classification'):
+                raise CoverageReportError('presentation_expired', 'The MR scope has changed. Refresh and try again')
 
         # Mark issuance reads the annotation revision under the same Cycle lock.
         # The final GitLab lookup stays outside it so a newer view can finish.
@@ -380,7 +384,9 @@ class MergeRequestCoverageResolver:
         scope = (normalized.project.project, str(normalized.iid), version["id"])
         cycle_id = str(cycle["id"])
         generation = result["analysis"]["completed_generation"]
-        identity = {"version": "cycle-diff-only/6", "scope": scope, "cycle_id": cycle_id,
+        classification = self._classification_reference(normalized.project, cycle_id, version['diff'])
+        identity = {"version": "cycle-diff-only/7", "scope": scope, "cycle_id": cycle_id,
+                    "classification": classification,
                     "diff": version["diff"], "generation": generation, "round": cycle.get("round_number",1)}
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
@@ -389,12 +395,13 @@ class MergeRequestCoverageResolver:
 
             definition = normalized.project
             repository = self.gitlab_client.project_registry.repository(definition.project)
+            document = self._classification_document(definition, cycle_id, version['diff'], classification)
             try:
-                snapshot = MergeRequestPresentation(repository, definition, self.coverage_store).project(
+                snapshot = MergeRequestPresentation(repository, definition, self.coverage_store, classification=document).project(
                     cycle_id, version["diff"], [])
             except LOCAL_ERRORS as error:
                 raise CoverageReportError("mr_data_unavailable", "Current MR Git data is unavailable") from error
-            return {**snapshot, "cycle_id": cycle_id, "round_number": cycle.get("round_number",1), "generation": generation, "strict_match": False}
+            return {**snapshot, '_classification_reference': classification, "cycle_id": cycle_id, "round_number": cycle.get("round_number",1), "generation": generation, "strict_match": False}
 
         presentation_id, snapshot = self._cached_presentation(key, scope, create_snapshot)
         if self.mark_observer is not None:
@@ -539,7 +546,8 @@ class MergeRequestCoverageResolver:
             line_state, discovery_failed = None, True
         # A failed directory read must never share the successfully empty input.
         initial_references = line_state.references if line_state is not None else None
-        key = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, initial_references, round_number)
+        classification = self._classification_reference(normalized.project, cycle_id, page_diff, report)
+        key = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, initial_references, round_number, classification)
 
         def create_snapshot():
             """Computes a request-confined projection outside cache locks."""
@@ -549,7 +557,8 @@ class MergeRequestCoverageResolver:
             matching_refs = page_diff == reference["build_diff"]
             definition = normalized.project
             repository = self.gitlab_client.project_registry.repository(definition.project)
-            presentation = MergeRequestPresentation(repository, definition, self.coverage_store, line_state)
+            document = self._classification_document(definition, cycle_id, page_diff, classification)
+            presentation = MergeRequestPresentation(repository, definition, self.coverage_store, line_state, classification=document)
             residency = dict(android_coordinates=presentation.android_raw_coordinates(
                 cycle_id, page_diff, dict.fromkeys(item['build_id'] for item in independent))) if android else {}
             with span("report_evidence_selection_load"):
@@ -563,7 +572,7 @@ class MergeRequestCoverageResolver:
                         {"build_id": report["current_build_id"], **published}, **projection_options)
             except LOCAL_ERRORS as error:
                 raise CoverageReportError("mr_data_unavailable", "Current MR Git data is unavailable") from error
-            snapshot = {**snapshot, "coverage_updated_at": self._coverage_updated_at(report, evidence)}
+            snapshot = {**snapshot, '_classification_reference': classification, "coverage_updated_at": self._coverage_updated_at(report, evidence)}
             if any(item.get('selection_retryable') for item in evidence):
                 snapshot = {**snapshot, 'retryable': True, '_selection_retryable': True}
             if discovery_failed:
@@ -587,7 +596,7 @@ class MergeRequestCoverageResolver:
                 snapshot["_line_state_references"] = list(references)
                 if published_references:
                     # Only alias the exact revision this snapshot incorporated.
-                    alias = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, references, round_number)
+                    alias = self._mr_projection_input(scope, cycle_id, page_diff, report, independent, references, round_number, classification)
                     return snapshot, alias
             return snapshot
 
@@ -635,13 +644,43 @@ class MergeRequestCoverageResolver:
         return None
 
     @staticmethod
-    def _mr_projection_input(scope, cycle_id, diff, report, independent, retained, round_number=1):
+    def _mr_projection_input(scope, cycle_id, diff, report, independent, retained, round_number=1, classification=None):
         """Binds the formal result, independent inputs and compact line-state revision."""
-        identity = {"version": "mr-lines/27", "scope": scope, "cycle_id": cycle_id, "round_number": round_number, "diff": diff,
+        identity = {"version": "mr-lines/30", "scope": scope, "cycle_id": cycle_id, "round_number": round_number, "diff": diff,
+                    "classification": classification,
                     "generation": report["generation"], "build_id": report["current_build_id"],
                     "orchestration": report["orchestration_input_sha256"], "inputs": report["cycle_input_set_sha256"],
                     "independent_evidence": independent, "retained": retained}
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+    def _classification_reference(self, definition, cycle_id, diff, report=None):
+        """Read only fixed-head index metadata before entering the existing cold owner."""
+        root = getattr(self.report_store, 'analysis_root', None)
+        if getattr(definition, 'platform', None) != 'android' or root is None:
+            return None
+        from ioscoverage.storage.android_measurability import head_reference, rules_identity
+        rules = getattr(definition, 'coverage_classification', ())
+        variant = None
+        if report is not None:
+            build = self.coverage_store.get_build(report['current_build_id'])
+            variant = build.get('manifest', {}).get('variant')
+        try:
+            reference = head_reference(root, cycle_id, project=definition.project, git_sha=diff['head_sha'], variant=variant, rules=rules)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise CoverageReportError('android_source_scope_invalid', 'Android scope discovery is invalid') from error
+        return dict(reference=reference, variant=variant, configuration_sha256=rules_identity(rules))
+
+    def _classification_document(self, definition, cycle_id, diff, classification):
+        """Cold validation fails explicitly for damaged declared evidence."""
+        if classification is None or classification['reference'] is None:
+            return None
+        from ioscoverage.storage.android_measurability import head_context
+        try:
+            return head_context(self.report_store.analysis_root, cycle_id, classification['reference'],
+                project=definition.project, git_sha=diff['head_sha'], variant=classification['variant'],
+                rules=getattr(definition, 'coverage_classification', ()))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise CoverageReportError('android_source_scope_invalid', 'Android scope completion is invalid') from error
 
     @staticmethod
     def _mark_discovery_id(references):

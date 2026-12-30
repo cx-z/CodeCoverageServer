@@ -19,6 +19,8 @@ def required_outputs(inputs):
     from .android_raw import policy
     policy(inputs)
     required = RAW_OUTPUTS if 'independent_format' in inputs else LEGACY_OUTPUTS
+    if 'measurability' in inputs:
+        required = required | {'measurability.json'}
     if 'intermediate_storage' in inputs:
         storage = inputs['intermediate_storage']
         if storage == INTERMEDIATE_STORAGE:

@@ -80,6 +80,35 @@ class AndroidHTTPTests(unittest.TestCase):
         with patch('ioscoverage.analysis.android.toolchain.load',side_effect=ValueError('stale installation')):
             self.assertFalse(self.request('GET','/api/v1/capabilities')[1]['platforms']['android']['analysis'])
 
+    def test_source_scope_permission_fixed_identity_and_no_input_side_effects(self):
+        source=(self.repo/'A.java').read_bytes()
+        model=dict(format='android-source-scope/1',schema_version=1,git_sha=self.sha,app_module=':app',
+            variant='primaryDebug',application_id='com.example.app',toolchain=self.manifest()['toolchain'],
+            exporter=dict(init_sha256='1'*64,normalizer_sha256='2'*64),app_inputs_complete=True,limitations=[],
+            roots=[dict(source_root_id='main',kind='main',commit=self.sha)],compiler_inputs=[],
+            components=[dict(module_id=':app',source_root_id='main',commit=self.sha,name='primaryDebug',variant='primaryDebug',
+                role='app_source',source_sets=[dict(name='java',roots=['A.java'])],
+                files=[dict(path='A.java',sha256=hashlib.sha256(source).hexdigest())])])
+        path='/api/v1/cycles/'+self.cycle['id']+'/source-scope'
+        before=self.states.get_state(self.cycle['id'])
+        with self.store._database() as db: original=tuple(db.iterdump())
+        headers={'Content-Type':'application/json'}
+        self.assertEqual(self.request('POST',path,encoded(model),'run-fixture',headers)[0],403)
+        status,first=self.request('POST',path,encoded(model),headers=headers)
+        self.assertEqual(status,201,first)
+        self.assertEqual(self.request('POST',path,encoded(model),headers=headers)[1],first)
+        self.assertEqual(self.states.get_state(self.cycle['id']),before)
+        with self.store._database() as db:self.assertEqual(tuple(db.iterdump()),original)
+        model['repository_path']='/untrusted/repository'
+        self.assertEqual(self.request('POST',path,encoded(model),headers=headers)[0],400)
+
+    def test_source_scope_large_body_is_rejected_before_reading_or_publishing(self):
+        from ioscoverage.storage.android_source_scope import MAX_BYTES
+        path='/api/v1/cycles/'+self.cycle['id']+'/source-scope'
+        status,value=self.request('POST',path,b'{}',headers={
+            'Content-Type':'application/json','Content-Length':str(MAX_BYTES+1)})
+        self.assertEqual((status,value['error']),(413,'request_too_large'))
+
 
     def test_pending_build_promotion_receipt_retry_and_failed_engine_dispatch(self):
         metadata = self.metadata(); body, content_type, payload = self.run_body(metadata)

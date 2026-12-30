@@ -48,14 +48,19 @@ class AndroidOrchestrationReplayTests(unittest.TestCase):
         manifest['artifacts']={'analysis_bundle':dict(filename=artifact.name,**publication.file_identity(artifact))}
         (build_dir/'manifest.json').write_bytes(publication.encoded(manifest)+b'\n')
         build.update(manifest_json=json.dumps(manifest),manifest_sha256=publication.identity(manifest))
-        raw_inputs=dict(f.inputs,manifest_sha256=build['manifest_sha256'],structure_storage=GRAPH,
-            intermediate_storage=TRIMMED_INTERMEDIATE_STORAGE,
-            runs=sorted(f.run_inputs,key=lambda r:r['id']))
+        from ioscoverage.analysis.android.measurability import create
+        from ioscoverage.storage.android_measurability import publish_context,bind_build
+        from ioscoverage.analysis.android.inputs import independent_inputs
+        context=create(project='fixture',git_sha=manifest['git_sha'],variant=manifest['variant'],manifest_sha256=build['manifest_sha256'])
+        scope=publish_context(f.paths.analysis_dir,f.cycle,context)
+        bind_build(f.paths.analysis_dir,f.cycle,f.build,(),scope)
+        raw_inputs=independent_inputs(engine=f.inputs['engine'],cycle=dict(id=f.cycle,project='fixture'),
+            manifest=manifest,manifest_sha256=build['manifest_sha256'],runs=sorted(f.run_inputs,key=lambda r:r['id']),measurability=scope)
         # The producer leaves unmapped lines out of canonical raw evidence.
         raw_evidence = android_raw.load(f.old/'line-evidence.json', raw_inputs)
         raw_evidence['lines'] = [row for row in raw_evidence['lines']
                                  if row['covered'] + row['missed'] > 0]
-        raw = f.publish(raw_inputs, {'line-evidence.json': raw_evidence})
+        raw = f.publish(raw_inputs, {'line-evidence.json': raw_evidence,'measurability.json':context})
         current, _ = publisher.formal(raw, source_projection=build_sources.FORMAT)
         self.assertTrue((current / build_sources.OUTPUT).is_file())
         orchestration=f.paths.analysis_dir/'cycle-latest'/f.cycle/current.name

@@ -8,6 +8,7 @@ from typing import Dict, Iterable, Mapping, Tuple
 
 from ioscoverage.integrations.git_repository import GitRepository, GitRepositoryError
 from ioscoverage.source_paths import repository_path
+from ioscoverage.coverage_classification import freeze_project_classification, project_classification_document, ClassificationConfigError
 
 
 PROJECT_KEY_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -40,6 +41,7 @@ class ProjectDefinition:
     platform: str = "ios"
     coverage_engine: str = "llvm"
     allowed_application_ids: Tuple[str, ...] = ()
+    coverage_classification: Tuple[Tuple[str, str, str], ...] = ()
 
 
 class ProjectRegistry:
@@ -117,6 +119,8 @@ class ProjectRegistry:
                     **({"compiler_repository_names": list(
                         item.compiler_repository_names or (item.repository_path.name,)
                     )} if item.platform == "ios" else {}),
+                    **({"coverage_classification": project_classification_document(item.coverage_classification)}
+                       if item.coverage_classification else {}),
                 }
                 for item in self._definitions
             ],
@@ -140,6 +144,7 @@ class ProjectRegistry:
         if schema_version == 2:
             required |= {"platform", "coverage_engine"}
         optional = {"compiler_repository_names"} if platform == "ios" else set()
+        optional.add("coverage_classification")
         if (not isinstance(value, dict) or not required.issubset(value)
                 or set(value) - required - optional):
             raise ProjectRegistryError("project_registry_invalid", "project definition has unknown or missing fields")
@@ -181,6 +186,10 @@ class ProjectRegistry:
             raise ProjectRegistryError(
                 "project_registry_invalid", "compiler_repository_names must contain unique directory names"
             )
+        try:
+            classification = freeze_project_classification(value.get("coverage_classification"))
+        except ClassificationConfigError as error:
+            raise ProjectRegistryError("project_registry_invalid", str(error)) from error
         return ProjectDefinition(
             project=project,
             display_name=display_name.strip(),
@@ -190,6 +199,7 @@ class ProjectRegistry:
             allowed_application_ids=tuple(bundle_ids) if platform == "android" else (),
             platform=platform, coverage_engine=engine,
             compiler_repository_names=tuple(sorted(names)) if platform == "ios" else (),
+            coverage_classification=classification,
         )
 
     @property

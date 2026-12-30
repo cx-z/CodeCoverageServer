@@ -422,3 +422,14 @@ the explicit offline exact-plan closure proof. Reopened rounds require a new
 Build and a `round_confirmation` multipart envelope frozen during prepare. Exec
 Run and original strict receipt formats remain unchanged. See
 [final MR archives](mr_final_archive.md) for compatibility and failure behavior.
+
+## Deterministic measurability contract
+
+New build-chain schema 3 adds `source_scope_sha256` binding the canonical
+`source-scope.json` payload. Existing source/class indexes and APK/DEX proofs remain
+mandatory. Newly registered Builds require the source-scope contract; exact replay
+of an already registered Build and old-package Runs retain their original receipt
+semantics. Capabilities advertises `source_scope_contract: android-source-scope/1`.
+Deploy the compatible server before switching shared packaging entry points.
+The [scope/classification contract and migration runbook](android_measurability.md)
+defines component evidence, roles, limits, normal input identity and offline migration.

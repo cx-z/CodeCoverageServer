@@ -24,3 +24,10 @@ Deployment selection is enforced after trusted Cycle.project resolution and befo
 platform material staging. Android-only storage has no Xcode validator; an iOS
 registration without an enabled, installed validator fails explicitly. This does
 not relax original byte/Git/UUID/APK/compiler evidence or replay contracts.
+
+Android new Builds require build-chain schema 3 with a SHA-bound source-scope
+model. Receipt normalizes it into the same `android-measurability/1` used by
+offline migration; replay of already registered exact bytes retains the original
+early-return boundary. Missing new scope is an explicit upgrade error, never a
+legacy classification fallback. Deploy and verify the advertised scope capability
+before promoting new packaging tools. [Scope contract](../../docs/android_measurability.md).

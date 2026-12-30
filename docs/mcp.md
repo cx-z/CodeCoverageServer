@@ -213,3 +213,9 @@ verification. `verification_pending` identifies a legacy all-deleted ledger stil
 awaiting scope proof. Coverage-unavailable final archives keep report/ratio null
 and unknown rows; accepted failure audit does not fabricate analysis success.
 Tool calls and HTTP responses drain before archive dependency deletion.
+
+Android file-level exclusions may additionally carry the optional stable
+`proof_kind`: `file_rule`, `component_model`, or `project_declaration`. MCP preserves
+this bounded provenance alongside `reason`; legacy, iOS and frozen archive rows
+without a proof do not receive an invented value. The discovery and runtime LINE
+output schemas use the same optional enum.

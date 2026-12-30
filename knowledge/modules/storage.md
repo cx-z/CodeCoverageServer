@@ -319,3 +319,14 @@ Trusted `project_definition` gates receipt dispatch; iOS registration explicitly
 rejects an absent validator rather than substituting success. Android-only injects
 no Xcode validator or Mach-O converter. Build/Run schemas, byte proofs, replay and
 historical project bindings retain their existing meanings.
+
+## Android scope evidence
+
+`android_source_scope.py` validates bounded fixed Git/component/source identities.
+`android_measurability.py` publishes completion-protected contexts and exact
+Build/head discovery bindings; cold result readers verify all declared context
+dependencies. Startup requires current-policy bindings for live Android Builds
+and a verified migration marker. `source_scopes.py` admits model-only evidence
+under the existing mutation boundary, rechecking same-head App input membership
+before publication. No Build/Run/head/generation mutation occurs.
+[Contract](../../docs/android_measurability.md).

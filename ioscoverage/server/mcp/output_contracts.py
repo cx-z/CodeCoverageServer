@@ -46,7 +46,7 @@ def evidence_schema():
 
 EVIDENCE_REF={'$ref':'#/$defs/evidence'}
 
-LINE=obj(dict(new_line_number=I,state=S,reason=NS,coverage_source=S,coverage_engine=S,source_text_sha256=NS,
+LINE=obj(dict(new_line_number=I,state=S,reason=NS,proof_kind={'type':'string','enum':['file_rule','component_model','project_declaration']},coverage_source=S,coverage_engine=S,source_text_sha256=NS,
               partially_covered=B,can_mark_unreachable=B,source_text=NS,source_status=S,annotation_id=NS,
               marked_unreachable=B,evidence_origin=S,measurement_status=S,evidence=EVIDENCE_REF,instruction_evidence=EVIDENCE_REF,
               regions=array(EVIDENCE_REF),region_count=I,evidence_truncated=B))

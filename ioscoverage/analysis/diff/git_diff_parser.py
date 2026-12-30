@@ -159,13 +159,15 @@ def parse_unified_zero_patch(
                 continue
             if not in_hunk:
                 continue
-            if line.startswith("+") and not line.startswith("+++"):
+            # File headers occur before the hunk; any leading +/- here is data,
+            # including documentation that embeds another patch's headers.
+            if line.startswith("+"):
                 if current_new is None:
                     raise GitDiffParseError("git_diff_ambiguous", "new-side hunk cursor is missing")
                 changed_lines.append(current_new)
                 current_new += 1
                 seen_new += 1
-            elif line.startswith("-") and not line.startswith("---"):
+            elif line.startswith("-"):
                 if current_old is None:
                     raise GitDiffParseError("git_diff_ambiguous", "old-side hunk cursor is missing")
                 current_old += 1

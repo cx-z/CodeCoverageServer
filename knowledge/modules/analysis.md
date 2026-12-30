@@ -19,6 +19,11 @@ No HTTP parsing, Run upload, schema migration, Token handling, Git checkout/work
 
 ## Entry files and key types
 
+Within a Git hunk, every leading plus/minus is a payload marker, including
+embedded patch headers in documentation. File headers are handled before hunks;
+exact old/new hunk lengths and unsupported body framing remain strict. Parsing
+precedes classification; documentation still stays outside measurable coverage.
+
 - `single_build/analyzer.py`: `SingleBuildAnalyzer`, `AnalysisConfiguration`.
 - Fixed Git diff arguments come from `integrations/git_repository.fixed_diff_arguments`. `diff/analyzer.py._generate_git_diff` and `cumulative/analyzer.py._git_diff` select Git defaults and execute through their existing audited runners. Current and historical Cycle comparisons retain separate labels and raw patches. Normalized diff documents continue to determine semantic identities. Android formal `_diff` and MR/mark `mapping/mr_file_identity.fixed_diff` use `GitRepository.diff_text()` with explicit Myers and `--no-indent-heuristic`. Each entry retains its own hunk coordinates and coverage rules.
 - `diff/analyzer.py`: `SingleBuildDiffAnalyzer`; `diff/git_diff_parser.py`: NUL status and zero-context patch parsing. Both diff and cumulative analysis apply the shared `file_classification.is_non_instrumented_file` and `source_non_executable.non_executable_lines` rules to complete fixed-head blobs before compiler-region decisions. Proven exclusions have empty region evidence and never enter summary/file denominators; executable hit/inheritance rules are unchanged. Exclusion changes version diff, cumulative and orchestration identities together; old results require reanalysis rather than in-place mutation.
